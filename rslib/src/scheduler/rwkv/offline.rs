@@ -965,7 +965,7 @@ impl Collection {
     /// desktop's RWKV calibration data, for the stats page's calibration and
     /// comparison graphs), for those in the [Calibration]. Without one, the
     /// runtime is rebuilt on its own thread with a full replay that records it
-    /// (as after an undo: the standard order applies meanwhile; the old
+    /// (as after an undo: no review is queued meanwhile; the old
     /// runtime is dropped first, two don't fit a phone with a big history),
     /// and `computing` is set until it is done. `all`: the whole history must
     /// be in it (rebuilt if it only has the newest 30%). `check_only`: never
@@ -1688,7 +1688,7 @@ impl Collection {
             tracing::warn!(
                 ?err,
                 stage,
-                "RWKV offline scoring failed; using the standard order"
+                "RWKV offline scoring failed; no review is queued"
             );
         }
         result.is_ok()
@@ -1902,7 +1902,7 @@ impl Collection {
     /// thread, unless that is already under way for this collection: on a
     /// phone it takes seconds, and close to a minute for a full replay of a
     /// big history, which must not hold the collection. Until it is installed
-    /// (`rwkv_offline_take_built`) the standard order applies. Returns the
+    /// (`rwkv_offline_take_built`) no review is queued. Returns the
     /// number of reviews it replays. With `calibrate` (`Some(all)`), the state
     /// file is not used: the whole history is replayed, recording a
     /// [Calibration].
@@ -2011,7 +2011,7 @@ impl Collection {
                     }
                     return None;
                 }
-                // queues built meanwhile have the standard order
+                // queues built meanwhile have no reviews
                 self.invalidate_rwkv_review_queue();
                 Some(runtime)
             }

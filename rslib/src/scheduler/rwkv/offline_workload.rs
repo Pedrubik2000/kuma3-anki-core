@@ -8,8 +8,8 @@
 //! Rust simulation.
 //!
 //! It runs on its own thread with the runtime lent to it through [BUILDING],
-//! so the collection is not held: until it is back the standard order
-//! applies, as during a rebuild. The page polls the progress and the result.
+//! so the collection is not held: until it is back no review is queued,
+//! as during a rebuild. The page polls the progress and the result.
 
 use std::collections::BTreeMap;
 use std::io;
