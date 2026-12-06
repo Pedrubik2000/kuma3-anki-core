@@ -1,8 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP home on the desktop deck list (the phone's XpHome): a Player group box above the decks (level,
-XP bar, streak, daily goal, Quests and Trophies), the decks with nothing due folded into "N decks done for today",
-and Today, RWKV recall and Activity boxes under them (today.py). Only while Anki XP is on."""
 
 from __future__ import annotations
 

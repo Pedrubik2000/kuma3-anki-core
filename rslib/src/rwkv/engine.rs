@@ -1181,8 +1181,6 @@ impl RwkvInference {
             .iter()
             .map(|input| self.features.features_for(input))
             .collect::<Vec<_>>();
-        // Compact card and note states are decoded a chunk at a time, not all of
-        // a big collection's at once.
         let mut retrievabilities = Vec::with_capacity(inputs.len());
         for (inputs, features) in inputs
             .chunks(STATE_VIEW_CHUNK)
@@ -2008,10 +2006,6 @@ insert into segments (
         Ok(())
     }
 
-    /// What kuma3's offline state file holds, taken now to be written on
-    /// another thread: card and note states are shared ([SharedStateMap]),
-    /// so this copies pointers, not the states (the deck, preset and global
-    /// ones are few and copied).
     pub fn state_snapshot(&self) -> RwkvStateSnapshot {
         let states = &self.warm_up_states;
         RwkvStateSnapshot {
@@ -2027,17 +2021,12 @@ insert into segments (
         }
     }
 
-    /// Reads what [RwkvStateSnapshot::write_warm_up_states] wrote, one state at
-    /// a time.
     pub fn read_warm_up_states(&mut self, input: &mut impl io::Read) -> io::Result<()> {
         let mut buffer = Vec::new();
         let mut card = SharedStateMap::default();
         let mut note = SharedStateMap::default();
         let mut deck = HashMap::new();
         let mut preset = HashMap::new();
-        // the file's map order (card, note, deck, preset) against the model's module
-        // order (card, deck, note, preset, global): every state must have its
-        // module's layer count
         let layers = |module: usize| self.model.modules[module].layers.len();
         for (map, layers) in [(&mut card, layers(0)), (&mut note, layers(2))] {
             let count = read_u64_le(input)?;
@@ -2781,9 +2770,6 @@ insert into segments (
         })
     }
 
-    /// The model's review of each of `inputs` (with its `features`) from
-    /// `states`, [STATE_VIEW_CHUNK] at a time;
-    /// `map` gets the index into `inputs`.
     fn review_in_chunks<T: Send>(
         &self,
         inputs: &[ReviewInput],
@@ -3034,7 +3020,7 @@ fn read_runtime_cache_state(bytes: &[u8]) -> io::Result<(FeatureState, HashMap<i
         ));
     }
     let features = FeatureState::read_cache_state(&mut cursor, session)?;
-    let curve_count = cursor.count(16)?; // card id + two vector lengths
+    let curve_count = cursor.count(16)?;
     let mut curves = HashMap::with_capacity(curve_count);
     for _ in 0..curve_count {
         let card_id = cursor.i64()?;
@@ -3805,7 +3791,7 @@ fn id_encoding_dim(kind: IdKind) -> usize {
 }
 
 fn read_id_encodings(cursor: &mut Cursor<'_>) -> io::Result<HashMap<(IdKind, i64), Vec<f32>>> {
-    let count = cursor.count(13)?; // kind + id + vector length
+    let count = cursor.count(13)?;
     let mut values = HashMap::with_capacity(count);
     for _ in 0..count {
         let kind = IdKind::from_cache_code(cursor.u8()?)?;
@@ -4297,9 +4283,6 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// A count read from the data, refused when that many entries of at least
-    /// `entry_bytes` can't fit in what is left: a damaged count would otherwise
-    /// reserve gigabytes up front and abort the app.
     fn count(&mut self, entry_bytes: usize) -> io::Result<usize> {
         let count = self.u32()? as usize;
         if count.saturating_mul(entry_bytes) > self.data.len() - self.offset {
@@ -5330,7 +5313,6 @@ impl<'a> SrsStateRef<'a> {
     }
 }
 
-/// [SrsStateRef] for states that may have been decoded for the query.
 struct SrsStateView<'a> {
     card: Option<Cow<'a, ModuleState>>,
     note: Option<Cow<'a, ModuleState>>,
@@ -5379,18 +5361,12 @@ struct SrsState {
     global: ModuleState,
 }
 
-/// See [RwkvInference::state_snapshot].
 pub struct RwkvStateSnapshot {
     states: ReviewStateMaps,
     cache_state: Vec<u8>,
 }
 
 impl RwkvStateSnapshot {
-    /// Writes the warm-up states one at a time (kuma3's offline state file):
-    /// the card, note, deck and preset maps (u64 count, then i64 id + state,
-    /// by id), then the global state (flag byte + state). Card and note states
-    /// are stored as the engine keeps them ([SharedStateMap]), the others as
-    /// 16-bit floats (see [write_half_module_state]).
     pub fn write_warm_up_states(&self, out: &mut impl io::Write) -> io::Result<()> {
         let states = &self.states;
         let maps: [&dyn StateMap; 4] = [&states.card, &states.note, &states.deck, &states.preset];
@@ -5412,7 +5388,6 @@ impl RwkvStateSnapshot {
         }
     }
 
-    /// What [RwkvInference::cache_state] gave when the snapshot was taken.
     pub fn cache_state(&self) -> &[u8] {
         &self.cache_state
     }
@@ -5498,7 +5473,6 @@ impl ReviewStateMaps {
         }
     }
 
-    /// The states `input` reads; card and note states are converted to f32.
     fn state_view(&self, input: &ReviewInput) -> SrsStateView<'_> {
         SrsStateView {
             card: self.card.state(&input.card_id),
@@ -5509,8 +5483,6 @@ impl ReviewStateMaps {
         }
     }
 
-    /// The fork's accessor, for its tests and benches (kuma3 shares card and
-    /// note states, so they are borrowed through their `Arc`).
     #[cfg(test)]
     fn state_ref(&self, input: &ReviewInput) -> SrsStateRef<'_> {
         SrsStateRef {
@@ -6145,11 +6117,6 @@ fn write_serialized_module_state(out: &mut impl io::Write, state: &ModuleState) 
     Ok(())
 }
 
-/// u32 layer count, then per layer its time-mix shift, time-mix matrix and
-/// channel-mix shift, each as u32 length + IEEE half floats (little endian).
-/// The values are small (|x| < 10 in big collections) and a half keeps them to
-/// 0.05%; with states rounded like this after every review, the fork's state
-/// compression metric gave the same log loss and RMSE as full floats.
 fn write_half_module_state(out: &mut impl io::Write, state: &ModuleState) -> io::Result<()> {
     out.write_all(&(state.layers.len() as u32).to_le_bytes())?;
     let mut bytes = Vec::new();
@@ -6177,13 +6144,9 @@ fn read_u64_le(input: &mut impl io::Read) -> io::Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-/// Reads what [SharedStateMap::write_file_state] wrote. Like
-/// [read_half_module_state], anything but the shape the model gives its
-/// states (`layers` layers of the model's sizes) is a damaged file.
 fn read_file_module_state(input: &mut impl io::Read, layers: usize) -> io::Result<ModuleState> {
     let damaged = || io::Error::new(io::ErrorKind::InvalidData, "damaged RWKV state");
     let len = read_u64_le(input)?;
-    // a compact or f32 state of the biggest module is well under 8 MB
     if len > 8 << 20 {
         return Err(damaged());
     }
@@ -6207,10 +6170,6 @@ fn read_file_module_state(input: &mut impl io::Read, layers: usize) -> io::Resul
     Ok(state)
 }
 
-/// Reads what [write_half_module_state] wrote; `buffer` is reused between
-/// states. The state must have the shape the model gives every state it makes:
-/// `layers` layers, each with its x shift (D_MODEL), time-mix matrix (HEADS ×
-/// HEAD_SIZE²) and channel shift (D_MODEL); anything else is a damaged file.
 fn read_half_module_state(
     input: &mut impl io::Read,
     buffer: &mut Vec<u8>,
@@ -6229,7 +6188,6 @@ fn read_half_module_state(
     ) -> io::Result<Vec<f32>> {
         read_values_or_none(input, buffer, want)?.ok_or_else(damaged)
     }
-    /// None for a layer without a channel mixer (no values)
     fn read_values_or_none(
         input: &mut impl io::Read,
         buffer: &mut Vec<u8>,
@@ -7338,7 +7296,6 @@ struct RwkvModule {
     precision: StatePrecision,
 }
 
-/// Scratch of the one-at-a-time query path: one value residual per module.
 #[cfg(any(not(any(target_os = "macos", target_arch = "aarch64")), test))]
 struct ModuleQueryScratch {
     next: [f32; D_MODEL],
@@ -7520,30 +7477,18 @@ impl RwkvLayer {
     }
 }
 
-/// Card and note states: one per card and note, so they are most of the RWKV
-/// memory (3 GB for a 101k-card collection in f32 on a Pixel 8a). They are
-/// kept as the model makes them: compact (int8 by default, [StatePrecision])
-/// and shared (`Arc`), so copying a map copies pointers: the state file is
-/// written from such a copy on another thread ([RwkvStateSnapshot]). A state
-/// is never changed in place, only replaced, so the copy stays as it was.
 #[derive(Clone, Default)]
 struct SharedStateMap(HashMap<i64, Arc<ModuleState>>);
 
-/// Queries at a time when scoring many cards: compact states are decoded
-/// for their batch only.
 const STATE_VIEW_CHUNK: usize = 512;
 
-/// What the state helpers need from a map of states, f32 or half.
 trait StateMap {
     fn state(&self, id: &i64) -> Option<Cow<'_, ModuleState>>;
     fn put(&mut self, id: i64, state: ModuleState);
     fn take(&mut self, id: &i64) -> Option<ModuleState>;
     fn ids(&self) -> Vec<i64>;
     fn count(&self) -> usize;
-    /// The length [serialize_module_state] gives the state.
     fn serialized_len(&self, id: &i64) -> Option<usize>;
-    /// Writes the state (it must be there) for kuma3's offline state file, as
-    /// [write_half_module_state] does.
     fn write_file_state(&self, id: &i64, mut out: &mut dyn io::Write) -> io::Result<()> {
         write_half_module_state(&mut out, &self.state(id).unwrap())
     }
@@ -7591,8 +7536,6 @@ impl StateMap for SharedStateMap {
             .get(id)
             .map(|state| serialized_module_state_len(state))
     }
-    /// As the engine keeps it (u64 length + [serialize_module_state]), so a
-    /// compact state is written as it is.
     fn write_file_state(&self, id: &i64, out: &mut dyn io::Write) -> io::Result<()> {
         let bytes = serialize_module_state(&self.0[id]);
         out.write_all(&(bytes.len() as u64).to_le_bytes())?;
@@ -7600,7 +7543,6 @@ impl StateMap for SharedStateMap {
     }
 }
 
-/// The fork's tests read card and note maps as `HashMap<i64, ModuleState>`.
 #[cfg(test)]
 impl std::ops::Index<&i64> for SharedStateMap {
     type Output = ModuleState;
@@ -7675,7 +7617,6 @@ struct TimeMixer {
     w_o: Linear,
     k_scale_linear: Linear,
     v_scale_linear: Linear,
-    /// None in layer 0, which takes v as it is
     v_lora: LoraSimple,
     a_lora: LoraSimple,
     d_lora: LoraSimple,
@@ -8658,10 +8599,6 @@ impl Linear {
         #[cfg(target_os = "macos")]
         matmul::matrix_times_matrix(input, &weight_by_input, rows, self.output, self.input, out);
 
-        // kuma3: phones (aarch64) take the batched query path too; the block
-        // kernel streams each weight column once per block of rows (NEON),
-        // bit-identical to `apply_into` per row. Callers already run batches
-        // in parallel.
         #[cfg(not(target_os = "macos"))]
         self.apply_block_into(input, out, rows);
 
@@ -10177,8 +10114,6 @@ fn sigmoid(value: f32) -> f32 {
 #[cfg(any(target_os = "macos", target_arch = "aarch64", test))]
 const QUERY_DECAY_SCALE: f32 = 0.606_530_67;
 
-/// Scalar reference for `query_decay_batch_in_place()`, which also uses it off
-/// macOS (phones).
 #[cfg(any(all(target_arch = "aarch64", not(target_os = "macos")), test))]
 fn query_decay(value: f32) -> f32 {
     // exp(-exp(-0.5 - softplus(-x))) = exp(-exp(-0.5) * sigmoid(x)).
@@ -12157,9 +12092,6 @@ order by e.id, e.cid
         );
     }
 
-    /// Bulk and per-review replays may round compact card and note states at
-    /// different points (after each chunk vs after each review), so they are
-    /// compared to about that precision.
     fn assert_warm_up_close(sequential: &RwkvInference, bulk: &RwkvInference) {
         fn values(state: &[u8]) -> Vec<f32> {
             deserialize_module_state(Some(state))
@@ -12218,7 +12150,6 @@ order by e.id, e.cid
         }
     }
 
-    /// See [assert_warm_up_close].
     const STATE_TOLERANCE: f32 = 0.01;
     const PREDICTION_TOLERANCE: f32 = 1e-3;
 
@@ -13350,7 +13281,7 @@ order by e.id, e.cid
     #[test]
     fn interval_for_curve_returns_max_when_target_not_reached() {
         if SMALL_MODEL {
-            return; // the big model's 128-curve head
+            return;
         }
         let curve = ReviewCurve::new(vec![20.0], vec![1.0], None);
 
@@ -13366,7 +13297,7 @@ order by e.id, e.cid
     #[test]
     fn rwkv_crossings_are_fractional_and_lie_on_the_curve() {
         if SMALL_MODEL {
-            return; // the big model's 128-curve head
+            return;
         }
         for basis in [32, 60, 90] {
             let curve = basis_curve(basis);
@@ -13421,7 +13352,7 @@ order by e.id, e.cid
     #[test]
     fn predict_curve_ignores_ahead_logits_and_is_monotonic() {
         if SMALL_MODEL {
-            return; // the big model's 128-curve head
+            return;
         }
         let curve = ReviewCurve::new(vec![-20.0, 20.0, -20.0, 20.0], vec![0.2, 0.3, 0.5], None);
         let same_weights =
@@ -13475,7 +13406,7 @@ order by e.id, e.cid
     #[test]
     fn answer_curve_grade_order_enforcement_can_be_disabled() {
         if SMALL_MODEL {
-            return; // the big model's 128-curve head
+            return;
         }
         let curve_for_basis_index = |basis_index: usize| {
             let mut weights = vec![0.0; basis_index + 1];
@@ -13560,7 +13491,7 @@ order by e.id, e.cid
     #[test]
     fn current_curve_retrievability_uses_elapsed_seconds_then_days() {
         if SMALL_MODEL {
-            return; // the big model's 128-curve head
+            return;
         }
         let mut input = ReviewInput {
             card_id: 123,
@@ -14750,9 +14681,6 @@ order by e.id, e.cid
         assert_eq!(features.today_new_cards, 0);
     }
 
-    /// kuma3's state file: a state with another shape than the model's, or a
-    /// count that can't fit in the data, is refused (it would panic or abort
-    /// later); a state of the right shape reads back.
     #[test]
     fn offline_state_reader_refuses_wrong_shapes_and_counts() {
         let state = |x_shift: usize| ModuleState {
@@ -14788,11 +14716,9 @@ order by e.id, e.cid
             "absent parts are written empty and refused"
         );
 
-        // card/note states are written as the engine keeps them, f32 or compact
         for precision in [StatePrecision::F32, StatePrecision::Int8] {
             let mut values = state(D_MODEL);
             values.layers[0].time.as_mut().unwrap().matrix[7] = 0.333_333_34;
-            // real modules have 2 or 3 layers (the compact format checks it)
             values.layers.push(values.layers[0].clone());
             let kept = values.compact(precision);
             let map: SharedStateMap = [(1, kept.clone())].into_iter().collect();

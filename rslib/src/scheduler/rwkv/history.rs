@@ -12,8 +12,6 @@ use anki_proto::scheduler::RwkvHistoricalReviewMetadata;
 
 use super::*;
 
-/// The revlog rows (alias `r`) the model reads as reviews: rated, of a known
-/// kind, and not a manual reschedule.
 pub(crate) const RWKV_COUNTED_REVIEW: &str =
     "r.ease between 1 and 4 and r.type in (0, 1, 2, 3, 4, 5) \
      and not (r.type = 3 and r.factor = 0)";
@@ -116,8 +114,6 @@ pub(super) fn historical_review(review: &RwkvHistoricalFingerprintReview) -> Rev
         review_kind: row.review_kind,
         interval_days: row.interval_days,
         ease_factor: row.ease_factor,
-        // The desktop's legacy card_type field holds RwkvReviewState:
-        // zero marks learning start; other states are revlog kind + 1.
         card_type: if row.is_learning_start {
             0
         } else {
@@ -130,11 +126,6 @@ pub(super) fn historical_review(review: &RwkvHistoricalFingerprintReview) -> Rev
 }
 
 impl Collection {
-    /// The newest of `card_id`'s reviews as the history replay sees it, and
-    /// how the history identity `identity` reads once it is appended. None
-    /// when appending isn't the same as a full replay: the review isn't newer
-    /// than `identity`, or it restarted the card's learning history, which
-    /// drops the card's earlier reviews from the history.
     pub(super) fn rwkv_historical_review_appended(
         &mut self,
         card_id: CardId,

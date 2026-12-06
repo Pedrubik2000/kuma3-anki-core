@@ -279,9 +279,6 @@ fn persist_tempfile(
     } else {
         match file.persist_noclobber(target) {
             Ok(_) => {}
-            // Android shared storage (/storage/emulated/0, FUSE) refuses both
-            // RENAME_NOREPLACE and hard links with EACCES: plain rename when
-            // the target is still free. Any other error is passed on.
             Err(err)
                 if matches!(
                     err.error.kind(),

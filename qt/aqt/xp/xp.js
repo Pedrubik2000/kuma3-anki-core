@@ -1,6 +1,3 @@
-/* kuma3: the Anki XP game in the desktop reviewer (aqt/xp/review.py drives it through window.kxp).
-   The bar, the points × multiplier chips, the balloons and the skin's synthesized 8-bit sounds (WebAudio, no files),
-   as the phone's XpReview / XpSound. */
 (function () {
   "use strict";
   if (window.kxp) return;
@@ -15,7 +12,6 @@
     return e;
   }
 
-  // ------------------------------------------------------------ sounds (XpSound.kt)
   let ctx = null;
   function audio() {
     if (!sound) return null;
@@ -25,7 +21,6 @@
       return ctx;
     } catch (e) { return null; }
   }
-  /** notes [step] s apart, each [len] s with an exponential fade, like the skin's gain ramps */
   function notes(freqs, wave, vol, step, len) {
     const a = audio();
     if (!a || !freqs.length) return;
@@ -59,7 +54,6 @@
     o.start(t); o.stop(t + 0.42);
   }
 
-  // ------------------------------------------------------------ the bar
   function init(opts) {
     sound = opts.sound !== false;
     limitMs = (opts.limit || 10) * 1000;
@@ -77,10 +71,9 @@
     const b = el("div"); b.id = "kxp-balloons"; document.body.appendChild(b);
   }
 
-  /** s = {toGoal, left, streak, lv, frac, xp, next, combo, mult} */
   function update(s) {
     combo = s.combo;
-    if (!$("kxp-bar")) return; // before the first card: init() makes it
+    if (!$("kxp-bar")) return;
     $("kxp-goal").innerHTML = s.toGoal > 0 ? "<b>" + s.toGoal + " to goal</b>" : '<b class="ok">goal ✓</b>';
     $("kxp-left").textContent = s.left >= 0 ? s.left + " left" : "";
     $("kxp-streak").textContent = "🔥" + s.streak;
@@ -93,7 +86,6 @@
     c.className = s.combo >= 25 ? "blaze" : s.combo >= 10 ? "fire" : s.combo >= 5 ? "hot" : "";
   }
 
-  /** the speed bonus clock along the bar's bottom: "wait" (blue: the word audio first), "run", "hide" */
   function clock(mode) {
     const c = $("kxp-clock"), fill = c.querySelector("i");
     clearInterval(clockTimer);
@@ -114,7 +106,6 @@
     }, 100);
   }
 
-  // ------------------------------------------------------------ effects
   function balloon(title, msg) {
     const b = el("div", "kxp-balloon");
     b.appendChild(el("b", null)).textContent = title;
@@ -134,7 +125,6 @@
 
   function multText(m) { return Number.isInteger(m) ? String(m) : m.toFixed(1); }
 
-  /** the skin's Points × Mult: blue points and a red ×m slide in, slam into the gold total, count up, fly off */
   function chips(points, mult, xp) {
     const fx = $("kxp-fx");
     fx.innerHTML = "";
@@ -178,7 +168,6 @@
     else chime([784, 988, 1175]);
   }
 
-  /** r = {ease, points, mult, xp, broke, multUp, combo, wins: [[title, msg, kind]]} */
   function answered(r) {
     combo = r.combo;
     blip(r.ease, r.combo);

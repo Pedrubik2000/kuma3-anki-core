@@ -1,16 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP game's rules, a 1:1 port of kuma3's XpGame.kt (AnkiDroid fork, xp/XpGame.kt), itself a port of
-the kuma3 Skins "Anki XP" skin. No Qt, no collection: aqt/xp/review.py feeds it answers, aqt/xp/progress.py the
-other devices' parts and the review streak.
-
-Honest grading never costs anything: every grade earns 10 points (15 within the clock on Good/Easy) × the
-multiplier and grows the combo; the combo breaks only when the reviewer closes or after 5 minutes on one card;
-×1.5 after the daily goal; boss cards ×3; three date-seeded quests; trophies.
-
-This device's part `mine` = {xp, record, goal: [reps, set at ms], days: {day: {reps, fast, best, xp, got, goal}},
-ach: {id: ms}, bosses}, the same format as the phone's and kuma3 Skins' parts of the shared progress notes.
-"""
 
 from __future__ import annotations
 
@@ -23,20 +12,18 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 QUEST_XP = 100
-POINTS = 10  # any grade
-FAST_POINTS = 15  # Good/Easy after a flip within the clock
-IDLE_MS = 5 * 60_000  # this long on one card and the combo is over
+POINTS = 10
+FAST_POINTS = 15
+IDLE_MS = 5 * 60_000
 MILESTONES = (10, 25, 50, 100)
 LIMITS = (5, 8, 10, 15, 20)
 
 
 def level(xp: int) -> int:
-    """0-based level; level lv is 100·(lv+1) XP long."""
     return int(math.floor((math.sqrt(1 + 0.08 * xp) - 1) / 2))
 
 
 def level_start(lv: int) -> int:
-    """XP where level lv (0-based) starts: the inverse of level()."""
     return 50 * lv * (lv + 1)
 
 
@@ -52,7 +39,6 @@ class Day:
 
 @dataclass
 class Merged:
-    """Every device's part added up (the phone's XpGame.Merged)."""
 
     ach: dict[str, int]
     bosses: int
@@ -107,7 +93,6 @@ class Session:
 
 @dataclass
 class Result:
-    """What an answer did, for the screen and the sounds."""
 
     xp: int
     ease: int
@@ -190,15 +175,12 @@ TROPHIES: list[Trophy] = [
 
 
 class Game:
-    """One device's game. [store] is a JSON-able dict kept by the caller (the profile): mine, bosses, device,
-    limit, sound, clockHint."""
 
     def __init__(
         self, store: dict[str, Any], now_ms: Callable[[], int] | None = None
     ) -> None:
         self.store = store
         self.now_ms = now_ms or (lambda: int(time.time() * 1000))
-        # the add-on sets this PC's name first (review.py's load); only the self-check gets here without one
         store.setdefault("device", "kuma3-desktop")
         store.setdefault("mine", {})
         store.setdefault("bosses", {})
@@ -211,8 +193,6 @@ class Game:
         self.session: Session | None = None
         self._answers: deque[tuple[int, dict, dict, int]] = deque(maxlen=50)
         self.g: Merged = self.merge()
-
-    # ------------------------------------------------------------ settings
 
     @property
     def device(self) -> str:
@@ -228,17 +208,13 @@ class Game:
 
     @property
     def limit(self) -> int:
-        """The speed bonus clock in seconds."""
         return int(self.store.get("limit", 10))
 
     @property
     def sound(self) -> bool:
         return bool(self.store.get("sound", True))
 
-    # ------------------------------------------------------------ days, merge
-
     def day_key(self, back: int = 0) -> str:
-        """Anki's day starts at 4 am; the skin's format ("2026-10-14", no zero padding)."""
         t = datetime.datetime.fromtimestamp(self.now_ms() / 1000) - datetime.timedelta(
             hours=4, days=back
         )
@@ -270,7 +246,6 @@ class Game:
         for p in parts:
             for k, v in (p.get("ach") or {}).items():
                 ach[k] = min(ach.get(k, 2**62), int(v))
-        # the review streak (as the heatmap counts it), plus today once reviewed here
         reps_here = int(((self.mine.get("days") or {}).get(day) or {}).get("reps", 0))
         streak = self.review_streak + (
             1 if not self.reviewed_today and reps_here > 0 else 0
@@ -322,8 +297,6 @@ class Game:
     def total_reps(self) -> int:
         return sum(d.reps for d in self.g.days.values())
 
-    # ------------------------------------------------------------ quests, trophies
-
     def quests(self) -> list[Quest]:
         h = 7
         for c in self.g.day:
@@ -347,10 +320,7 @@ class Game:
             out.append(t)
         return out
 
-    # ------------------------------------------------------------ boss cards
-
     def set_boss(self, deck_id: int, card_id: int) -> None:
-        """Per deck per day: its due card with the most lapses (progress.pick_boss finds it); 0 = none."""
         key = str(deck_id)
         if (self.store["bosses"].get(key) or {}).get("day") == self.day_key():
             return
@@ -377,10 +347,7 @@ class Game:
         self.store["bosses"].setdefault(str(deck_id), {})["beaten"] = True
         self.mine["bosses"] = int(self.mine.get("bosses", 0)) + 1
 
-    # ------------------------------------------------------------ scoring
-
     def first_clock(self) -> bool:
-        """True once ever: the reviewer explains the speed bonus the first time."""
         if self.store.get("clockHint"):
             return False
         self.store["clockHint"] = True
@@ -394,7 +361,6 @@ class Game:
         return broke
 
     def undo_answer(self) -> bool:
-        """An undone "Answer Card": the game as it was before that answer (rep, XP, quests, boss)."""
         if not self._answers:
             return False
         ease, mine, bosses, combo = self._answers.pop()
@@ -433,7 +399,7 @@ class Game:
         mult = self.mult() * (3 if boss else 1)
         xp = math.floor(
             points * mult + 0.5
-        )  # the phone's Math.round (half up), not banker's
+        )
         t = self._today()
         t["reps"] = int(t.get("reps", 0)) + 1
         if fast:
@@ -507,8 +473,6 @@ class Game:
         )
 
     def finish_session(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        """The reviewer closes: the combo ends. Answers (report rows, wins): the phone's session report, and a
-        sitting of 20+ reps earns Clean sweep."""
         self.break_combo()
         s, self.session = self.session, None
         if not s or s.reps <= 0:
@@ -558,16 +522,16 @@ def _self_check() -> None:
         and level(level_start(5)) == 5
     )
     g.start_session()
-    r = g.score(3, 2000, False, 1, 10)  # fast Good
+    r = g.score(3, 2000, False, 1, 10)
     assert (r.points, r.xp, g.combo) == (15, 15, 1), r
     assert r.wins[0][0] == "🔥 1-day streak"
-    r = g.score(1, 2000, False, 1, 11)  # Again: 10, never less, combo still grows
+    r = g.score(1, 2000, False, 1, 11)
     assert (r.points, r.xp, g.combo) == (10, 10, 2), r
-    r = g.score(2, 30000, False, 1, 12)  # slow Hard
+    r = g.score(2, 30000, False, 1, 12)
     assert (r.points, r.xp) == (10, 10)
     for i in range(2):
         g.score(3, 99999, False, 1, 20 + i)
-    assert g.combo == 5 and g.mult() == 2  # ×2 from 5 in a row
+    assert g.combo == 5 and g.mult() == 2
     r = g.score(3, 99999, False, 1, 30)
     assert r.xp == 20
     g.set_boss(1, 40)
@@ -581,9 +545,8 @@ def _self_check() -> None:
     xp_before, reps_before = g.g.xp, g.g.reps
     g.score(3, 1000, False, 1, 50)
     assert g.undo_answer() and (g.g.xp, g.g.reps) == (xp_before, reps_before)
-    r = g.score(3, 1000, True, 1, 51)  # 5 min on one card: the combo breaks first
+    r = g.score(3, 1000, True, 1, 51)
     assert r.broke_combo == 7 and g.combo == 1
-    # merge: another device's part adds up; the newest goal wins
     g.others = {
         "phone": {
             "xp": 500,
@@ -600,7 +563,6 @@ def _self_check() -> None:
         and g.g.reps == g.mine["days"][g.day_key()]["reps"] + 40
     )
     assert "reps" in g.g.today.got
-    # a new day: the combo resets, today starts empty
     clock[0] += 86_400_000
     g.new_day()
     assert g.combo == 0 and g.g.reps == 0

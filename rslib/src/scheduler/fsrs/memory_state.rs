@@ -1127,12 +1127,6 @@ impl Collection {
         .map(|out| out.output)
     }
 
-    /// `repair_foreign_fsrs_memory_states` when the collection opens. Its scan
-    /// reads every card, so it is skipped while the collection's change time
-    /// is the one saved after the last scan (in the local, unsynced
-    /// retrievability-cache sidecar). Full syncs repair on their own.
-    /// ponytail: a file replaced by one with the same change time (e.g. a
-    /// colpkg of this collection) is scanned at its next change.
     pub(crate) fn repair_foreign_fsrs_memory_states_on_open(&mut self) -> Result<usize> {
         if !self.get_config_bool(BoolKey::Fsrs) {
             return Ok(0);
@@ -2390,10 +2384,8 @@ mod tests {
 
         make_foreign(&col)?;
         assert_eq!(col.repair_foreign_fsrs_memory_states_on_open()?, 1);
-        // written without a new change time: not scanned
         make_foreign(&col)?;
         assert_eq!(col.repair_foreign_fsrs_memory_states_on_open()?, 0);
-        // the next change is
         let changed = col.storage.get_collection_timestamps()?.collection_change;
         col.storage
             .set_modified_time(TimestampMillis(changed.0 + 1))?;

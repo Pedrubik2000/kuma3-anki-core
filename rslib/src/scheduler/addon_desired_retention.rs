@@ -1,8 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-//! Mobile evaluation of the Dynamic Desired Retention add-on's synced rules.
-
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -340,9 +338,6 @@ fn search_candidates(
     restrict_single_card: bool,
 ) -> Result<Vec<CardId>> {
     if restrict_single_card && cards.len() == 1 {
-        // The reviewer asks about one card at a time. Avoid finding every
-        // matching card in the collection just to test membership. Parentheses
-        // preserve the original query's OR/AND precedence.
         let query = format!("({query}) cid:{}", cards[0].id);
         col.search_cards(&query, SortMode::NoOrder)
     } else {
@@ -483,8 +478,6 @@ impl AddonRetentionRules {
                     Ok(ids) => ids.into_iter().collect(),
                     Err(error) => {
                         tracing::warn!(?error, "Dynamic DR field exclusion failed");
-                        // The desktop add-on's percentile population search
-                        // includes the exclusion query and fails as a whole.
                         if rule.relative {
                             continue;
                         }
@@ -495,9 +488,6 @@ impl AddonRetentionRules {
             let allowed = |id: &CardId| {
                 scope.as_ref().map_or(true, |scope| scope.contains(id)) && !exclusion.contains(id)
             };
-            // Without a scope/exclusion search, the population depends only
-            // on note fields and card/note membership, not on review answers.
-            // Cache it until those collection objects or the rules change.
             let cache_key = (rule.relative && rule.scope.is_empty() && rule.exclusion.is_empty())
                 .then_some((notetype.id, field_index));
             let cached_population =
@@ -608,7 +598,6 @@ mod test {
         assert!(linear.match_text("<b>1</b><b>2</b>", &[]).is_none());
 
         let relative = make_rule("higher", "relative", false);
-        // A value tied for the two highest of five notes is in the top 40%.
         assert_eq!(
             relative
                 .match_text("10", &[1.0, 2.0, 3.0, 10.0, 10.0])
@@ -869,8 +858,6 @@ mod test {
         col.answer_good();
         assert_eq!(col.get_first_card().desired_retention, Some(0.85));
 
-        // No grade rule matches Easy, so native Dynamic DR still selects and
-        // saves its per-grade mapped retention.
         col.undo()?;
         let choices = col.get_scheduling_states(card_id)?;
         let mapped_easy = choices.dynamic_desired_retentions.unwrap()[3];
@@ -880,8 +867,6 @@ mod test {
             Some((mapped_easy * 100.0).round() / 100.0)
         );
 
-        // A caller can supply a different scheduling state. Do not pretend
-        // the grade target was applied to that modified interval.
         col.undo()?;
         let choices = col.get_scheduling_states(card_id)?;
         let mapped_good = choices.dynamic_desired_retentions.unwrap()[2];
@@ -910,8 +895,6 @@ mod test {
             Some((mapped_good * 100.0).round() / 100.0)
         );
 
-        // Interval bounds are applied after the grade target; they must not
-        // make a valid bounded target look like an externally modified state.
         col.undo()?;
         let note_id = col.get_first_card().note_id;
         let mut note = col.storage.get_note(note_id)?.unwrap();
@@ -1020,8 +1003,6 @@ mod test {
         })?;
         assert_eq!(col.get_first_card().desired_retention, Some(0.8));
 
-        // A caller that has already supplied a final target must not have the
-        // relative grade rule applied to it a second time.
         col.undo()?;
         col.set_config(CONFIG_KEY, &json!({"version": 1, "grade_rules": []}))?;
         let states =

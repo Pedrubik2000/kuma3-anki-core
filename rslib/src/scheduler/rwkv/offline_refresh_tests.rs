@@ -255,7 +255,6 @@ fn offline_deck_counts_do_not_reuse_a_partial_queue_refresh() -> Result<()> {
         )?;
         let queue = queued_for_review(&mut col)?;
         answer_queued_review(&mut col, &queue)?;
-        // An unrelated event may also cause the reviewer to rebuild its queue.
         col.clear_study_queues();
         let _ = queued_for_review(&mut col)?;
         let runtime = col.state.rwkv_offline.as_ref().unwrap();
@@ -336,7 +335,6 @@ fn offline_answer_catches_up_when_the_fast_append_cannot_run() -> Result<()> {
     queue = queued_for_review(&mut col)?;
     let runtime = col.state.rwkv_offline.as_mut().unwrap();
     let before = runtime.identity.as_ref().unwrap().review_count;
-    // A separate collection change makes the cheap append unsafe.
     runtime.checked_at_mod = Some(TimestampMillis(0));
     answer_queued_review(&mut col, &queue)?;
     let runtime = col.state.rwkv_offline.as_ref().unwrap();

@@ -630,8 +630,6 @@ impl Collection {
         Ok(self.state.fsrs_preset_overlay_cache.as_ref().unwrap())
     }
 
-    /// Whether an add-on rule can move a card off its home deck's preset.
-    /// Without one, a card's preset is its home deck's.
     pub(crate) fn fsrs_preset_overlay_has_rules(&mut self) -> Result<bool> {
         Ok(!self.fsrs_preset_overlay_cache()?.rules.is_empty())
     }

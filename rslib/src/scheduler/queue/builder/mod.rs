@@ -261,8 +261,6 @@ impl QueueBuilder {
             new_cards_ignore_review_limit,
             deck_id,
         );
-        // the reservation only lowers RWKV review minimums: without any, skip
-        // its scan of every card
         if limits.any_rwkv_review_minimum_remaining() {
             for (original_deck_id, count) in
                 col.storage.filtered_review_counts_by_original_deck()?
@@ -609,7 +607,6 @@ impl QueueBuilder {
             };
 
         let main: VecDeque<MainQueueEntry> = main_iter.collect();
-        // kuma3: one line per build, to see in logcat how the new cards are spread
         tracing::info!(
             new = new_count,
             review = review_count,
@@ -773,9 +770,6 @@ fn merge_new(
     match mode {
         ReviewMix::BeforeReviews => Box::new(SizedChain::new(new_iter, review_iter)),
         ReviewMix::AfterReviews => Box::new(SizedChain::new(review_iter, new_iter)),
-        // kuma3: a fixed "Reviews per new card" spacing resumes from today's
-        // counts; otherwise the fork's tracked progress keeps the even mix
-        // (kept across RWKV queue rebuilds by invalidate_rwkv_review_queue)
         ReviewMix::MixWithReviews => Box::new(match reviews_per_new_card {
             Some(_) => Intersperser::resumed(
                 review_iter,
@@ -1136,9 +1130,6 @@ mod test {
         Ok(())
     }
 
-    /// kuma3: RWKV drops the queues when its scores change (after every
-    /// answer in an RWKV deck); the card on screen stays first, and Undo gets
-    /// the undone card back instead of the new top card.
     #[test]
     fn shown_card_stays_first_through_rwkv_rebuilds_and_undo() -> Result<()> {
         let mut col = Collection::new();
@@ -1164,7 +1155,6 @@ mod test {
         )?;
         assert_eq!(col.queued_card_ids(1)?, vec![current]);
 
-        // new scores would put `next` first: the card on screen stays
         col.set_rwkv_review_queue_scores(
             deck.id,
             HashMap::from([(current, 0.80), (next, 0.10), (last, 0.20)]),
@@ -1172,11 +1162,9 @@ mod test {
         assert!(col.state.card_queues.is_none());
         assert_eq!(col.queued_card_ids(1)?, vec![current]);
 
-        // answered: the scores decide again
         col.answer_good();
         assert_eq!(col.queued_card_ids(1)?, vec![next]);
 
-        // Undo after the queues were dropped again shows the undone card
         col.set_rwkv_review_queue_scores(
             deck.id,
             HashMap::from([(current, 0.80), (next, 0.10), (last, 0.20)]),
@@ -1184,8 +1172,6 @@ mod test {
         col.undo()?;
         assert_eq!(col.queued_card_ids(1)?, vec![current]);
 
-        // RWKV dropped the queues between showing the card and its answer:
-        // the answer leaves no queue entry, Undo still shows the card
         col.clear_study_queues();
         col.answer_good();
         col.set_rwkv_review_queue_scores(
@@ -1328,7 +1314,6 @@ mod test {
             let mut col = Collection::new();
             let mut deck = col.get_or_create_normal_deck("Default")?;
             col.set_deck_rwkv_instant_order(&mut deck, ReviewCardOrder::Day);
-            // fork build 119: a review without an RWKV score is not queued
             let mut scores = HashMap::new();
             for _ in 0..8 {
                 let id = CardAdder::new().due_dates(["0"]).add(&mut col)[0].id;
@@ -1353,7 +1338,6 @@ mod test {
                     'R'
                 });
                 col.answer_easy();
-                // RWKV-Instant rescores and rebuilds the queue after most answers
                 scores.remove(&answered);
                 col.set_rwkv_review_queue_scores(deck.id, scores.clone())?;
                 col.invalidate_rwkv_review_queue();
@@ -4985,9 +4969,6 @@ mod test {
 
         col.set_rwkv_review_queue_scores(deck.id, HashMap::from([(first, 0.90), (second, 0.05)]))?;
 
-        // kuma3: the card on screen stays first (the desktop reviewer used to
-        // keep it with rebuild_queued_cards_preserving_current_card); the rest
-        // follow the new scores
         assert_eq!(col.queued_card_ids(10)?, vec![first, second]);
         Ok(())
     }

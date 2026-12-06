@@ -14,8 +14,6 @@
 // The feature controls only the primary engine used by the offline benchmark
 // API.
 const SMALL_MODEL: bool = cfg!(feature = "rwkv-sm40");
-// kuma3's offline runtime runs the small model through this one
-// (scheduler/rwkv/offline_engine.rs)
 pub(crate) mod alternate;
 mod answer_time;
 mod answer_time_recal;
@@ -32,7 +30,6 @@ pub use answer_time::ANSWER_TIME_FEATURES;
 pub use answer_time_recal::AnswerTimeRecalibration;
 pub use answer_time_recal::TimedEvents;
 pub use answer_time_recal::ANSWER_TIME_RECAL_SECONDS;
-// kuma3's own pair (scheduler/rwkv/offline_engine.rs) blends as the fork's
 pub(crate) use runtime::ensemble_instant;
 pub use runtime::AnswerTimeRecalibrator;
 pub use runtime::ModelKind;

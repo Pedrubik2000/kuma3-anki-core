@@ -55,7 +55,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    // kuma3: kept in the preset's extra JSON, like the intraday mix above
     const KUMA3_KEY = "kuma3.deckoptions";
     function kuma3Options(aux: Record<string, unknown>): Record<string, unknown> {
         const value = aux[KUMA3_KEY];

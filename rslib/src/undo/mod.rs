@@ -283,8 +283,6 @@ impl Collection {
         let reverted_to = step.timestamp;
         let changes = step.changes;
         let counter = step.counter;
-        // Undo removes the desktop reviewer's synthetic marker for each
-        // affected card; redo must not recreate it.
         let affected_rwkv_cards: Vec<_> = if self.state.rwkv_synthetic_filtered_answers.is_empty() {
             Vec::new()
         } else {

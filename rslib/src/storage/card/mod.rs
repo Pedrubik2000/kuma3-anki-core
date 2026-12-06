@@ -193,9 +193,6 @@ impl super::SqliteStorage {
             .collect()
     }
 
-    /// The collection's change time when the open-time scan for foreign FSRS
-    /// states last ran. Kept in the local retrievability-cache sidecar, which
-    /// does not sync. None before the first scan or without the sidecar table.
     pub(crate) fn foreign_card_scan_stamp(&self) -> Result<Option<TimestampMillis>> {
         let exists: bool = self.db.query_row(
             &format!(
@@ -1246,8 +1243,6 @@ CREATE TEMPORARY TABLE fsrs_preset_search_cids (cid integer PRIMARY KEY NOT NULL
 
     /// Injects the provided card IDs into the search_cids table, for
     /// when ids have arrived outside of a search.
-    /// One statement instead of one autocommit insert per id; the ordered
-    /// table keeps the given order.
     pub(crate) fn set_search_table_to_card_ids(&self, cards: &[CardId]) -> Result<()> {
         let mut json = String::with_capacity(cards.len() * 14 + 2);
         json.push('[');

@@ -1,8 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the statistics page's "At a glance" and "Player" boxes (the phone's XpGlance): due today, due tomorrow,
-studied today and the 30-day retention against the deck's target, for the page's deck; then level, XP today,
-streak and daily goal for all decks and devices. Inserted above the page's first section; styled by pages.css."""
 
 from __future__ import annotations
 
@@ -39,7 +36,6 @@ def glance_html(col: Collection, deck_id: int) -> str:
         f"select count(), coalesce(sum(time), 0) from revlog where id > ? and type not in (4, 5) and cid in (select id from cards where did in ({ids}))",
         (cutoff - DAY) * 1000,
     )
-    # Anki's own retention: each card's first review of the day with an interval of a day or more
     eases = col.db.list(
         f"""select ease from revlog where id in (select min(id) from revlog where id > ? and ease > 0
         and (lastIvl >= 1 or lastIvl <= -86400) and cid in (select id from cards where did in ({ids}))
@@ -102,7 +98,6 @@ def player_html(game: Game) -> str:
 
 
 def script(glance: str, player: str) -> str:
-    """The graphs render after the page loads: wait for the first section, put both boxes above it, in order."""
     boxes = json.dumps(
         [["xp-glance", glance], ["xp-player", player]], ensure_ascii=False
     )

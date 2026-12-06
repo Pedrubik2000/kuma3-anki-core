@@ -386,8 +386,6 @@ impl CardQueues {
         self.counts_snapshot()
     }
 
-    /// Inspect the current visible counts without advancing the learning
-    /// cutoff.
     pub(crate) fn counts_snapshot(&self) -> Counts {
         Counts {
             learning: if self.blocked_rwkv_learning_cards.is_empty() {
@@ -484,8 +482,6 @@ impl Collection {
         }
         if let Some(queues) = &mut self.state.card_queues {
             let Ok(entry) = queues.pop_entry(card.id) else {
-                // kuma3: a card answered from outside the queue's top (kumapie rates a word's
-                // own cards wherever they are): the queue is built again when it's next needed.
                 self.clear_study_queues();
                 self.save_unqueued_answer_undo(entry_before);
                 return Ok(());
@@ -511,18 +507,12 @@ impl Collection {
                 cutoff_snapshot,
             }));
         } else {
-            // we currently allow the queues to be empty for unit tests;
-            // kuma3: RWKV drops them when its scores change
             self.save_unqueued_answer_undo(entry_before);
         }
 
         Ok(())
     }
 
-    /// kuma3: an answer the queues could not record (RWKV had dropped them, or
-    /// the card was not on top): Undo still shows the card first
-    /// ([CollectionState::shown_card]). The build time matches no queue, so
-    /// Undo builds them again.
     fn save_unqueued_answer_undo(&mut self, entry: Option<QueueEntry>) {
         if let Some(entry) = entry {
             self.save_queue_update_undo(Box::new(QueueUpdate {
@@ -557,8 +547,6 @@ impl Collection {
                 .unwrap_or(false)
         {
             self.rwkv_offline_before_queue_build(deck.id);
-            // A card the fork pinned (rebuild_queued_cards_preserving_current_card)
-            // stays first; else kuma3's shown card, if unchanged since shown.
             let pinned = self
                 .state
                 .card_queues
@@ -587,8 +575,6 @@ impl Collection {
         Ok(self.state.card_queues.as_mut().unwrap())
     }
 
-    /// [CollectionState::shown_card] if it is still as it was shown: answered
-    /// elsewhere (kumapie, a sync), buried or suspended, it is not kept.
     fn unchanged_shown_card(&mut self) -> Result<Option<Card>> {
         let Some((card_id, mtime)) = self.state.shown_card else {
             return Ok(None);
@@ -599,12 +585,6 @@ impl Collection {
             .filter(|card| card.mtime == mtime))
     }
 
-    /// kuma3: the cards [deck_id]'s study queue would show today (RWKV-Instant
-    /// and the daily limits, as studying it builds it), built on the side
-    /// for kumapie (kuma3/due). The current deck and Undo are left alone:
-    /// selecting each deck to read its queue was a "Select Deck" undo step,
-    /// and the day's first queue read discards Undo. The deck list
-    /// (deck_due_tree) unburies on a new day, so call it first.
     pub fn deck_queue(&mut self, deck_id: DeckId) -> Result<Vec<(CardId, QueueEntryKind)>> {
         self.rwkv_offline_before_queue_build(deck_id);
         let queues = self.build_queues(deck_id)?;
@@ -715,8 +695,6 @@ mod tests {
         assert!(deferred.is_ready(now));
     }
 
-    // kuma3: kumapie answers a word's own cards wherever they are in the queue (not
-    // only its top).
     mod answering_below_the_top {
         use super::*;
         use crate::card::CardQueue;
@@ -725,8 +703,6 @@ mod tests {
         use crate::scheduler::answering::Rating;
         use crate::tests::NoteAdder;
 
-        /// A collection with three cards in its queue: new ones, or review ones
-        /// due today.
         fn three_cards(review: bool) -> Result<(Collection, Vec<CardId>)> {
             let mut col = Collection::new();
             for _ in 0..3 {
@@ -748,8 +724,6 @@ mod tests {
             Ok((col, ids))
         }
 
-        /// Answers the card at [index] of the built queue, as kumapie does
-        /// through kuma3's provider.
         fn answer_at(col: &mut Collection, index: usize, rating: Rating) -> Result<()> {
             let queued = col.get_queued_cards(3, false, false)?.cards.remove(index);
             let states = queued.states.unwrap();
@@ -777,8 +751,6 @@ mod tests {
             Ok(())
         }
 
-        /// Again on the card at [index]: it goes to (re)learning, nothing is
-        /// lost, the others keep their order.
         fn again_at(review: bool, index: usize) -> Result<()> {
             let (mut col, ids) = three_cards(review)?;
             answer_at(&mut col, index, Rating::Again)?;
@@ -845,8 +817,6 @@ mod tests {
         }
     }
 
-    /// kumapie's kuma3/due: another deck's queue without selecting it, and Undo
-    /// still undoes the last answer.
     #[test]
     fn deck_queue_leaves_current_deck_and_undo() -> Result<()> {
         use crate::tests::DeckAdder;
@@ -870,7 +840,6 @@ mod tests {
         assert_eq!(col.get_current_deck_id(), current);
         assert_eq!(col.undo_status().undo, undo);
 
-        // the same cards as selecting the deck and reading its queue
         col.set_current_deck(other.id)?;
         let selected: Vec<_> = col
             .get_queued_cards(100, false, true)?

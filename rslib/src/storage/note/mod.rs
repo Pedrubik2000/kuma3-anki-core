@@ -48,8 +48,6 @@ impl super::SqliteStorage {
             .collect()
     }
 
-    /// Read only the requested field for matching notes, without copying all
-    /// fields of every note during a bulk retention-rule or percentile scan.
     pub(crate) fn get_note_field_by_ids(
         &self,
         nids: &[NoteId],

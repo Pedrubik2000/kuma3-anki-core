@@ -1,9 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP game in the desktop reviewer (the phone's XpReview). Keeps the speed bonus clock, scores each
-answer with game.Game and drives the bar, the chips, the balloons and the sounds in the reviewer's web view
-(xp.js / xp.css). Turned on and off from Tools > Anki XP; the game's state lives in the profile between answers, the
-shared progress note is written when the reviewer closes."""
 
 from __future__ import annotations
 
@@ -30,7 +26,6 @@ PROFILE_KEY = "kuma3_xp"
 
 
 def _kind(title: str, level_up: bool) -> str:
-    """Which jingle a win plays (XpReview.win)."""
     if level_up and title.startswith("Level"):
         return "level"
     if title.startswith("🏆") or title.startswith("👑 Boss"):
@@ -53,8 +48,8 @@ class XpReview:
         self.think_ms = 0
         self.token = 0
         self.in_review = False
-        self.home: object | None = None  # aqt.xp.home.XpHome, set by setup()
-        self.look: object | None = None  # aqt.xp.look.XpLook, set by setup()
+        self.home: object | None = None
+        self.look: object | None = None
         gui_hooks.webview_will_set_content.append(self.on_content)
         gui_hooks.state_did_change.append(self.on_state)
         gui_hooks.reviewer_did_show_question.append(self.on_question)
@@ -66,8 +61,6 @@ class XpReview:
         gui_hooks.webview_did_receive_js_message.append(self.on_js)
         gui_hooks.profile_will_close.append(self.on_profile_close)
 
-    # ------------------------------------------------------------ on / off, state
-
     @property
     def on(self) -> bool:
         return bool(self.mw.pm.profile and self.mw.pm.profile.get("kuma3_xp_on", True))
@@ -76,18 +69,14 @@ class XpReview:
         self.mw.pm.profile["kuma3_xp_on"] = on
 
     def load(self) -> Game:
-        """The game for this profile (its part, settings and boss cards live in the profile)."""
         if self.game is None:
             store = self.mw.pm.profile.setdefault(PROFILE_KEY, {})
-            # one part per PC, the same after a crash (the profile, and a random id in it, is saved only on close)
             store.setdefault("device", f"kuma3-desktop-{socket.gethostname()}")
             self.game = Game(store)
         return self.game
 
     def on_profile_close(self) -> None:
         self.game = None
-
-    # ------------------------------------------------------------ the web view
 
     def on_content(self, web_content: Any, context: object | None) -> None:
         from aqt.reviewer import Reviewer
@@ -129,8 +118,6 @@ class XpReview:
         }
         self.js(f"kxp.update({json.dumps(state)})")
 
-    # ------------------------------------------------------------ the reviewer
-
     def on_state(self, new_state: str, old_state: str) -> None:
         if new_state != "review" or not self.on:
             return
@@ -162,7 +149,7 @@ class XpReview:
         self.token += 1
         if (
             has_audio
-        ):  # the clock waits for the word audio, or 5 s if it never reports back
+        ):
             t = self.token
 
             def late() -> None:
@@ -220,10 +207,9 @@ class XpReview:
         }
         self.js(f"kxp.answered({json.dumps(payload, ensure_ascii=False)})")
         self.push_bar()
-        progress.write_note(self.mw.col, g, create=False)  # the phone and Skins see it on the next sync
+        progress.write_note(self.mw.col, g, create=False)
 
     def on_undo(self, changes: Any) -> None:
-        """Undoing an answer gives back its rep, XP, quests and boss."""
         op = getattr(changes, "operation", "")
         logger.debug("Anki XP: undo of %r", op)
         if self.game and op == tr.actions_answer_card():
@@ -232,13 +218,12 @@ class XpReview:
                 progress.write_note(self.mw.col, self.game, create=False)
 
     def on_end(self) -> None:
-        """The reviewer closes: the combo ends, a clean sitting may earn a trophy, the note is written."""
         if not self.in_review or not self.game:
             return
         self.in_review = False
         g = self.game
         rows, wins = g.finish_session()
-        progress.write_note(self.mw.col, g)  # quick; before the collection may close
+        progress.write_note(self.mw.col, g)
         if rows:
             from aqt.utils import tooltip
 
@@ -255,8 +240,6 @@ class XpReview:
         self.js(
             f"kxp.balloon({json.dumps(title, ensure_ascii=False)}, {json.dumps(msg, ensure_ascii=False)})"
         )
-
-    # ------------------------------------------------------------ the bar's click: quests and trophies
 
     def on_js(
         self, handled: tuple[bool, Any], message: str, context: Any

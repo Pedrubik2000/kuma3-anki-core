@@ -1,15 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3, from our RWKV forecast add-on (anki-addons/rwkv_forecast/engine.py): projected RWKV recall for every
-review card at future times.
-
-All calls into the fork's private RWKV code live here (aqt.rwkv_scheduler of the JSchoreels
-FSRS-7 fork, 26.09.3+fsrs7 build 100).
-The fork scores a card with a *query* input that carries the time since its last review
-(current_elapsed_seconds / _days) and today's day number (day_offset). A forecast is the same
-query with the clock moved forward: the model's state is not touched, so every number means
-"if you stop reviewing now". Read-only: nothing here writes cards.
-"""
 
 from __future__ import annotations
 
@@ -19,23 +9,22 @@ from types import SimpleNamespace
 
 import aqt.rwkv_scheduler as rs
 
-# same search as the experiment (queue = review): learning cards follow their steps, not RWKV
 REVIEW_SEARCH = "is:review -is:learn -is:suspended -is:buried"
 WARMUP_TIMEOUT_SECS = 120
 
 
 class Busy(Exception):
-    """The RWKV backend is warming up or busy (e.g. right after an answer); try again soon."""
+    pass
 
 
 @dataclass
 class Forecast:
-    taken: float  # time.time() when computed
-    offsets: list[int]  # seconds from `taken`; offsets[0] == 0
+    taken: float
+    offsets: list[int]
     labels: list[str]
-    cards: dict[int, dict] = field(default_factory=dict)  # cid -> {did, target, r: [R per offset]}
+    cards: dict[int, dict] = field(default_factory=dict)
     elapsed_ms: float = 0.0
-    phases: dict = field(default_factory=dict)  # ms per step, for tuning
+    phases: dict = field(default_factory=dict)
 
     def index(self, label: str) -> int:
         return self.labels.index(label)
@@ -46,7 +35,6 @@ def _reviewer(mw):
 
 
 def _shift(inp, secs: int, days: int):
-    """The query `secs` later; `days` = day rollovers crossed (elapsed days and day number move)."""
     if not secs:
         return inp
     es, ed, do = inp.current_elapsed_seconds, inp.current_elapsed_days, inp.day_offset
@@ -59,8 +47,6 @@ def _shift(inp, secs: int, days: int):
 
 
 def compute(mw, offsets: list[tuple[str, int | None]], search: str = REVIEW_SEARCH) -> Forecast:
-    """Run in a background thread. `offsets` = [(label, seconds from now)], first one ("now", 0);
-    seconds None = the next day rollover (Anki's "tomorrow")."""
     start = time.monotonic()
     mark = [start]
     phases = {}
@@ -76,7 +62,6 @@ def compute(mw, offsets: list[tuple[str, int | None]], search: str = REVIEW_SEAR
     if rs._reviewer_backend is None:
         raise RuntimeError("RWKV is not available in this Anki")
 
-    # same as a filtered-deck rebuild: use the warm state, or warm up (this thread) if nobody has
     warmed = rs._prepare_reviewer_backend_for_filtered_deck(reviewer)
     if not warmed and rs._reviewer_backend_warmup_pending(reviewer):
         if rs._wait_for_reviewer_backend_warmup(reviewer, timeout_secs=WARMUP_TIMEOUT_SECS):
@@ -93,12 +78,11 @@ def compute(mw, offsets: list[tuple[str, int | None]], search: str = REVIEW_SEAR
     )
     if build is None:
         raise RuntimeError("RWKV inputs unavailable")
-    # presets with dynamic desired retention get their real target here (same as is:rwkv:due)
     build = rs._resolve_dynamic_desired_retentions_for_input_build(reviewer, build)
     lap("inputs")
 
     taken = time.time()
-    cutoff = mw.col.sched.day_cutoff  # next rollover, epoch seconds
+    cutoff = mw.col.sched.day_cutoff
     offsets = [(l, max(1, int(cutoff - taken)) if s is None else s) for l, s in offsets]
     fc = Forecast(taken=taken, offsets=[s for _, s in offsets], labels=[l for l, _ in offsets])
     for _, inp in rs._rwkv_review_input_build_inputs(build):
@@ -119,7 +103,7 @@ def compute(mw, offsets: list[tuple[str, int | None]], search: str = REVIEW_SEAR
                     scores = rs._rwkv_review_scores_for_inputs(
                         chunk, batch_size=batch_size, state_token=token
                     )
-                except rs._ReviewerBackendPredictionAborted as e:  # incl. busy
+                except rs._ReviewerBackendPredictionAborted as e:
                     raise Busy("RWKV state changed") from e
                 if scores is None:
                     raise Busy("RWKV busy")
@@ -127,7 +111,6 @@ def compute(mw, offsets: list[tuple[str, int | None]], search: str = REVIEW_SEAR
                     fc.cards[cid]["r"][i] = float(r)
         lap("score")
 
-    # cards the model could not score are left out (Anki doesn't count them either)
     fc.cards = {c: v for c, v in fc.cards.items() if v["r"][0] is not None and v["target"]}
     fc.elapsed_ms = (time.monotonic() - start) * 1000
     fc.phases = phases
@@ -140,5 +123,4 @@ def _chunks(items, n):
 
 
 def offsets_for() -> list[tuple[str, int | None]]:
-    """now, 1 h, 3 h and tomorrow (next rollover)."""
     return [("now", 0), ("1h", 3600), ("3h", 3 * 3600), ("tomorrow", None)]

@@ -320,7 +320,6 @@ mod test {
             })
             .collect();
 
-        // No undo entry, and the adding stays undoable (kuma3)
         let request = UpdateNotesRequest {
             notes: notes.clone(),
             skip_undo_entry: true,

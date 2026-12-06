@@ -147,27 +147,12 @@ pub struct CollectionState {
     pub(crate) deck_cache: HashMap<DeckId, Arc<Deck>>,
     pub(crate) scheduler_info: Option<SchedulerInfo>,
     pub(crate) card_queues: Option<CardQueues>,
-    /// kuma3: the card the reviewer shows (the last next-card fetch) and its
-    /// mtime then. Every queue build keeps it first while it is unchanged,
-    /// until it is answered: RWKV drops the queues when its scores change
-    /// (after every answer in an RWKV deck), and a retrievability sort rebuilds
-    /// them when a learning card comes due, which put another card on screen
-    /// (and on the new study screen, after the app was killed in the
-    /// background, that card's answer) and made Undo show another card.
     pub(crate) shown_card: Option<(CardId, crate::timestamp::TimestampSecs)>,
     pub(crate) pending_new_review_mix: Option<NewReviewMixProgress>,
     pub(crate) rwkv_retrievability_scores: Option<RwkvRetrievabilityScores>,
-    /// Model state for RWKV-Instant on clients without the desktop's Python.
     pub(crate) rwkv_offline: Option<Box<crate::scheduler::rwkv::RwkvOfflineRuntime>>,
-    /// Most recent synthetic same-day Filtered answer for each card. This is
-    /// session-local, like the desktop reviewer's synthetic answer state.
     pub(crate) rwkv_synthetic_filtered_answers: HashMap<CardId, RevlogId>,
-    /// What the last deck count did with each RWKV scope's cards, by scope
-    /// deck (read by the RWKV forecast).
     pub(crate) rwkv_count_cards: HashMap<DeckId, RwkvCountCards>,
-    /// Last review time by card, valid while mtime, reps and reset boundary
-    /// match: each queue build looked it up in the revlog for every due
-    /// card.
     pub(crate) rwkv_last_review_times: HashMap<
         CardId,
         (
@@ -176,7 +161,6 @@ pub struct CollectionState {
         ),
     >,
     pub(crate) fsrs_preset_overlay_cache: Option<FsrsPresetOverlayCache>,
-    /// Unfiltered per-note field populations used by add-on percentile rules.
     pub(crate) addon_retention_populations: HashMap<(NotetypeId, u16), Arc<Vec<f64>>>,
     pub(crate) active_browser_columns: Option<Arc<Vec<browser_table::Column>>>,
     /// True if legacy Python code has executed SQL that has modified the
@@ -188,13 +172,9 @@ pub struct CollectionState {
     pub(crate) progress: Arc<Mutex<ProgressState>>,
 }
 
-/// See [CollectionState::rwkv_count_cards].
 #[derive(Debug, Default)]
 pub(crate) struct RwkvCountCards {
-    /// Added to reach "minimum reviews per day".
     pub(crate) minimum: HashSet<CardId>,
-    /// Below their target but not counted yet: waiting for the repeat spacing
-    /// ("minimum intervening reviews", same-day rules).
     pub(crate) waiting: HashSet<CardId>,
 }
 

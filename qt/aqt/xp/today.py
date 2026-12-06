@@ -1,9 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP home's boxes under the decks (the phone's XpHome footers): Today ("Studied … today" and the
-RWKV forecast, RwkvForecast.kt's lines), RWKV recall (a dot per review card at its recall now, red line at the
-desired retention) and Activity (HeatmapFooter.kt: 18 weeks back, 8 ahead, the stats line). The forecast runs in
-the background once the deck counts are in and is swapped into the page; it means "if you stop reviewing now"."""
 
 from __future__ import annotations
 
@@ -21,11 +17,11 @@ from . import forecast as engine
 
 logger = logging.getLogger(__name__)
 
-NEAR = 0.03  # "close" = recall within this of the card's target
+NEAR = 0.03
 AXIS_MIN = 0.6
 MAX_AGE_SECS = 300
 RETRY_MS, MAX_RETRIES = 2000, 15
-INK = {"due": "#c62828", "near": "#e65100", "safe": "#2e7d32"}  # 4.5:1 on the face
+INK = {"due": "#c62828", "near": "#e65100", "safe": "#2e7d32"}
 DOT = {"due": "#e53935", "near": "#e65100", "safe": "#43a047"}
 GREENS = ["#d6e685", "#8cc665", "#44a340", "#1e6823"]
 GREYS = ["#d4d4d4", "#b4b4b4", "#8c8c8c", "#666666"]
@@ -62,11 +58,9 @@ class Today:
         self.key: tuple | None = None
         self.running = self.again = False
         self.retries = 0
-        self.off = False  # this Anki has no RWKV: no forecast lines, no recall box
+        self.off = False
         gui_hooks.webview_did_receive_js_message.append(self.on_js)
         gui_hooks.profile_will_close.append(lambda: setattr(self, "fc", None))
-
-    # ------------------------------------------------------------ the boxes
 
     def html(self, studied: str, deck_browser: Any) -> str:
         if not self.fresh():
@@ -102,13 +96,12 @@ class Today:
         )
 
     def recall_html(self) -> str:
-        """One dot per card at its recall now, stacked where they meet, a red line at each desired retention."""
         fc = self.fc
         if self.off or fc is None or not fc.cards:
             return ""
         pct = lambda r: max(0.0, min(1.0, (r - AXIS_MIN) / (1 - AXIS_MIN))) * 100
         order = sorted(fc.cards, key=lambda c: fc.cards[c]["r"][0])
-        bins = [int(pct(fc.cards[c]["r"][0]) / 0.9) for c in order]  # about a dot wide
+        bins = [int(pct(fc.cards[c]["r"][0]) / 0.9) for c in order]
         tallest = max((bins.count(b) for b in set(bins)), default=1)
         step = min(7.0, 60 / max(1, tallest))
         stacks: dict[int, int] = {}
@@ -148,7 +141,7 @@ class Today:
         last = today + datetime.timedelta(weeks=8)
         past_avg = avg(v for k, v in past.items() if k <= 0 and v > 0)
         future_avg = avg(v for k, v in future.items() if k > 0 and v > 0)
-        cells = ["<i></i>"] * first.weekday()  # weeks start on Monday
+        cells = ["<i></i>"] * first.weekday()
         day = first
         while day <= last:
             off = (day - today).days
@@ -192,8 +185,6 @@ class Today:
             f'<div class="kxp-stats">{stats}</div></fieldset>'
         )
 
-    # ------------------------------------------------------------ the forecast in the background
-
     def key_now(self) -> tuple:
         col = self.mw.col
         return (col.db.scalar("select max(id) from revlog") or 0, col.sched.day_cutoff)
@@ -208,8 +199,6 @@ class Today:
         )
 
     def after_counts(self, deck_browser: Any, waited: int = 0) -> None:
-        """Start once the fork's own RWKV deck counts are in: both use the RWKV backend, and together the counts
-        were ~3x slower (the add-on's finding)."""
         if getattr(deck_browser, "_rwkv_pending_deck_ids", None) and waited < 5000:
             QTimer.singleShot(30, lambda: self.after_counts(deck_browser, waited + 30))
             return
@@ -235,7 +224,7 @@ class Today:
                     return
                 self.retries = 0
             except RuntimeError:
-                self.off = True  # no RWKV in this Anki
+                self.off = True
             except Exception:
                 logger.exception("Anki XP: RWKV forecast")
             self.swap()
@@ -286,16 +275,14 @@ def avg(values: Any) -> float:
 
 
 def level(n: int, average: float) -> int | None:
-    """Four shades relative to the average day; None for an empty day."""
     if n <= 0:
         return None
     return 0 if n < average * 0.5 else 1 if n < average else 2 if n < average * 1.5 else 3
 
 
 def heat_data(col: Any) -> tuple[datetime.date, dict[int, int], dict[int, int]]:
-    """HeatmapData.load: reviews per past Anki day and cards due per future day, as offsets from today."""
     day_start = col.sched.day_cutoff - 86_400
-    shift = 86_400 * 100_000  # keeps the division flooring for past days
+    shift = 86_400 * 100_000
     past = {
         int(d) - 100_000: n
         for d, n in col.db.all(

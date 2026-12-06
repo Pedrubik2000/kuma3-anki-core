@@ -1,16 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-//! Deck Options' "Compare RWKV with FSRS" and RWKV workload simulation
-//! without the desktop's Python (`simulate_rwkv_workload` and
-//! `compare_rwkv_and_fsrs_workload` in `qt/aqt/rwkv_scheduler.py`): the same
-//! inputs, sampling, background reviews and answer model, given to the same
-//! Rust simulation.
-//!
-//! It runs on its own thread with the runtime lent to it through [BUILDING],
-//! so the collection is not held: until it is back no review is queued,
-//! as during a rebuild. The page polls the progress and the result.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::AtomicBool;
@@ -42,7 +32,6 @@ const BUCKET_COUNT: usize = 20;
 const PRIOR_WEIGHT: f64 = 4.0;
 const DEFAULT_GRADE_SECONDS: f64 = 8.0;
 const MAX_TAKEN_MILLIS: i64 = 600_000;
-/// The desktop's `_rwkv_historical_answer_sql_condition`.
 const ANSWER_SQL: &str = "select id, ease, time from revlog where ease between 1 and 4 \
      and type in (0, 1, 2, 3, 4, 5) and not (type = 3 and factor = 0)";
 
@@ -50,7 +39,6 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static PROGRESS_DONE: AtomicU32 = AtomicU32::new(0);
 static PROGRESS_TOTAL: AtomicU32 = AtomicU32::new(0);
-/// The finished job: the encoded response, or the error's message.
 static RESULT: Mutex<Option<std::result::Result<Vec<u8>, String>>> = Mutex::new(None);
 
 type Progress<'a> = &'a mut dyn FnMut(u32, u32) -> io::Result<()>;
@@ -62,8 +50,6 @@ fn set_progress(done: u32, total: u32) {
 }
 
 impl Collection {
-    /// Without RWKV-Curve's model (RWKV-Instant alone runs the size's
-    /// Instant model) there is nothing to simulate with, as on the desktop.
     pub(crate) fn rwkv_offline_workload_available(&mut self) -> bool {
         registered_model().is_none_or(|model| !model.instant_only)
     }
@@ -92,7 +78,6 @@ impl Collection {
         let job = match job {
             Ok(job) if building.is_none() && runtime.identity.is_some() => job,
             other => {
-                // without identity it is being rebuilt (a changed history)
                 if runtime.identity.is_some() {
                     self.state.rwkv_offline = Some(runtime);
                 }
@@ -127,12 +112,9 @@ impl Collection {
         Ok(())
     }
 
-    /// `done` is false while it runs; then `result` holds the encoded
-    /// response, or `error` why there is none.
     pub(crate) fn rwkv_offline_workload_result(
         &mut self,
     ) -> Result<RwkvOfflineWorkloadResultResponse> {
-        // RUNNING first: the thread stores RESULT before clearing it
         let running = RUNNING.load(Ordering::Acquire);
         let result = RESULT.lock().unwrap().take();
         if self.state.rwkv_offline.is_none() {
@@ -164,8 +146,6 @@ impl Collection {
         }
     }
 
-    /// Everything that needs the collection; the returned job only needs the
-    /// model.
     fn rwkv_offline_workload_job(
         &mut self,
         runtime: &RwkvOfflineRuntime,
@@ -197,7 +177,6 @@ impl Collection {
         let max_interval = request.max_interval.max(1);
 
         let Some(options) = comparison else {
-            // simulate_rwkv_workload
             let review_limit = request.review_limit;
             let new_limit = request.new_limit;
             let cap = review_count_cap(
@@ -243,7 +222,6 @@ impl Collection {
             }));
         };
 
-        // compare_rwkv_and_fsrs_workload
         let repetitions = options.repetitions.max(1);
         require!(
             repetitions <= 100,
@@ -359,9 +337,6 @@ impl Collection {
         }))
     }
 
-    /// The desktop's `_rwkv_comparison_background`: the last 365 complete
-    /// days of answers to the cards not simulated, repeated, each starting
-    /// from its card's latest real answer.
     fn rwkv_offline_comparison_background(
         &mut self,
         sampled: &[(Row, ReviewInput)],
@@ -375,7 +350,6 @@ impl Collection {
         let _fingerprint = history
             .walk(|review, _, _| reviews.push(super::super::history::historical_review(&review)))?;
         let sampled: HashSet<i64> = sampled.iter().map(|(row, _)| row.card_id).collect();
-        // card -> (its latest answer's day relative to today, second, input)
         let mut latest: HashMap<i64, (i64, i64, &Review)> = HashMap::new();
         for review in &reviews {
             latest.insert(
@@ -408,9 +382,6 @@ impl Collection {
         Ok(background)
     }
 
-    /// The desktop's `_rwkv_simulator_review_model`, from the recall RWKV
-    /// predicted before each answer ([Calibration]: the newest 30% of the
-    /// history or all of it). Without one, the defaults.
     fn rwkv_offline_workload_review_model(
         &mut self,
         runtime: &RwkvOfflineRuntime,
@@ -433,8 +404,6 @@ impl Collection {
     }
 }
 
-/// The desktop's `_rwkv_simulation_inputs`: new cards, and review cards
-/// with a last answer.
 fn simulation_rows(rows: Vec<Row>) -> Vec<(Row, ReviewInput)> {
     rows.into_iter()
         .filter_map(|row| {
@@ -448,8 +417,6 @@ fn simulation_rows(rows: Vec<Row>) -> Vec<(Row, ReviewInput)> {
         .collect()
 }
 
-/// The desktop's `_sample_rwkv_simulation_inputs`: evenly spread over the
-/// cards in id order.
 fn sample<T>(mut inputs: Vec<(Row, T)>, limit: usize) -> Vec<(Row, T)> {
     if limit == 0 || inputs.len() <= limit {
         return inputs;
@@ -461,7 +428,6 @@ fn sample<T>(mut inputs: Vec<(Row, T)>, limit: usize) -> Vec<(Row, T)> {
     } else {
         (0..limit)
             .map(|index| {
-                // Python's round(): ties to even
                 (index as f64 * (total - 1) as f64 / (limit - 1) as f64).round_ties_even() as usize
             })
             .collect()
@@ -501,7 +467,6 @@ fn comparison_card(
     } else {
         row.fsrs_parameters.clone()
     };
-    // Python's `a or b or 0.9`: 0 counts as missing
     let historical_retention = [
         row.fsrs_historical_retention.unwrap_or(0.0),
         request.historical_retention,
@@ -556,7 +521,6 @@ fn apply_output(response: &mut SimulateFsrsWorkloadResponse, output: RwkvWorkloa
     }
 }
 
-/// The desktop's `_scale_rwkv_workload_response`.
 fn scale_response(response: &mut SimulateFsrsWorkloadResponse, scale: f64, cap: u64) {
     if scale != 1.0 {
         let scale32 = scale as f32;
@@ -593,7 +557,6 @@ fn ui_bucket(retrievability: f64) -> usize {
     BUCKET_COUNT - 1 - ((clamped * 100.0).min(99.9999) / 5.0) as usize
 }
 
-/// The desktop's `_fallback_rwkv_grade_probabilities`.
 fn fallback_probabilities(retrievability: f64) -> [f64; 4] {
     let r = if retrievability.is_finite() {
         retrievability.clamp(0.0, 1.0)
@@ -620,9 +583,6 @@ fn bucket_retrievability(bucket: usize) -> f64 {
     (1.0 - (bucket as f64 + 0.5) * 0.05).clamp(0.0, 1.0)
 }
 
-/// The desktop's `_RwkvSimulatorReviewModel`: grade probabilities per
-/// recall bucket and answer times, for the simulation and the page's
-/// review-time fields.
 #[derive(Default)]
 struct ReviewModel {
     grade_seconds: [f64; 4],
@@ -636,7 +596,6 @@ struct ReviewModel {
 }
 
 impl ReviewModel {
-    /// `samples`: (predicted recall, ease, milliseconds taken).
     fn from_samples(samples: &[(f64, i64, i64)]) -> Self {
         let mut bucket_counts: BTreeMap<usize, [f64; 4]> = BTreeMap::new();
         let mut seconds_sum = [0.0; 4];
@@ -674,7 +633,6 @@ impl ReviewModel {
             }
         });
 
-        // _rwkv_simulator_review_time_fields
         let mut by_grade: [Vec<(f64, f64)>; 4] = Default::default();
         let mut sample_counts = vec![0u32; BUCKET_COUNT];
         let mut success_counts = vec![[0.0f64; 3]; BUCKET_COUNT];
@@ -759,7 +717,6 @@ impl ReviewModel {
         }
     }
 
-    /// The desktop's `_apply_rwkv_review_time_model`.
     fn apply_review_time(&self, response: &mut SimulateFsrsWorkloadResponse) {
         let coeffs = |i: usize| self.coeffs[i].iter().map(|&c| c as f32).collect();
         response.review_time_r_bucket_count = BUCKET_COUNT as u32;
@@ -783,8 +740,6 @@ impl ReviewModel {
     }
 }
 
-/// The desktop's `_rwkv_simulator_review_time_coeffs`: answer seconds as a
-/// line over 1 - recall.
 fn time_coeffs(samples: &[(f64, f64)], fallback_seconds: f64) -> [f64; 5] {
     if samples.len() < 2 {
         return [fallback_seconds, 0.0, 0.0, 0.0, 0.0];
@@ -832,9 +787,7 @@ mod tests {
         let ids = |rows: Vec<(Row, ())>| rows.iter().map(|(r, _)| r.card_id).collect::<Vec<_>>();
         assert_eq!(ids(sample(rows.clone(), 0)).len(), 10);
         assert_eq!(ids(sample(rows.clone(), 1)), vec![5]);
-        // round(i * 9 / 3): 0, 3, 6, 9
         assert_eq!(ids(sample(rows.clone(), 4)), vec![0, 3, 6, 9]);
-        // round(i * 9 / 4) = 0, 2.25, 4.5, 6.75, 9 -> ties to even: 4
         assert_eq!(ids(sample(rows, 5)), vec![0, 2, 4, 7, 9]);
     }
 
@@ -866,7 +819,6 @@ mod tests {
         assert_eq!(model.grade_seconds, [25.0, 8.0, 5.0, 8.0]);
         let (bucket, probs) = model.bucket_probabilities[1];
         assert_eq!(bucket, 19);
-        // 2 Goods + 4 x the fallback's share, over 6
         let fallback = fallback_probabilities(0.975);
         assert!((probs[2] - (2.0 + 4.0 * fallback[2]) / 6.0).abs() < 1e-9);
         assert_eq!(model.grade_weights, [0.5, 0.0, 0.5, 0.0]);

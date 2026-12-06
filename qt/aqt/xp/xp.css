@@ -1,5 +1,3 @@
-/* kuma3: the Anki XP game in the desktop reviewer (aqt/xp). The phone's XpReview look: XP status bar, Tahoma,
-   blue points / red multiplier chips, gold total on navy, XP balloon tips. */
 body.kxp { padding-top: 38px; }
 body.kxp #_flag, body.kxp #_mark { top: 40px !important; }
 #kxp-bar {

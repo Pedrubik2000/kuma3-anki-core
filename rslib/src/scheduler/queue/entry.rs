@@ -48,8 +48,6 @@ pub enum QueueEntryKind {
 }
 
 impl QueueEntry {
-    /// kuma3: the entry of a card that can be in a queue (not buried or
-    /// suspended).
     pub(crate) fn of_queued_card(card: &Card) -> Option<Self> {
         (!matches!(
             card.queue,

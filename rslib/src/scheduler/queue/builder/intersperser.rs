@@ -43,10 +43,6 @@ where
         )
     }
 
-    /// kuma3: `ones_per_two` fixes the spacing (else even, as [Self::new]).
-    /// `ones_done`/`twos_done` were already shown today: the ones shown since
-    /// the last two (estimated, at most one gap) bring the first two forward,
-    /// so a queue rebuilt after every answer (RWKV-Instant) still mixes.
     pub fn resumed(
         one: I,
         two: I2,
@@ -194,15 +190,10 @@ mod test {
             )
             .collect()
         };
-        // one two after every 3 ones
         assert_eq!(resumed(Some(3), 0, 0), [1, 2, 3, 11, 4, 5, 6, 22, 7]);
-        // 2 ones shown since the last two: one more first
         assert_eq!(resumed(Some(3), 5, 1), [1, 11, 2, 3, 4, 22, 5, 6, 7]);
-        // a long run of ones gives one two now, not a burst
         assert_eq!(resumed(Some(3), 100, 0), [11, 1, 2, 3, 22, 4, 5, 6, 7]);
-        // twos shown elsewhere don't hold the next one back past a gap
         assert_eq!(resumed(Some(3), 0, 20), [1, 2, 3, 11, 4, 5, 6, 22, 7]);
-        // even spacing (ratio 8/3) resumes too
         assert_eq!(resumed(None, 0, 0), [1, 2, 11, 3, 4, 5, 22, 6, 7]);
         assert_eq!(resumed(None, 2, 0), [11, 1, 2, 3, 22, 4, 5, 6, 7]);
     }

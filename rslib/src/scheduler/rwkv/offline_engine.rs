@@ -1,17 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-//! The offline runtime's RWKV: the fork's 2.76M-parameter model
-//! (`crate::rwkv`) or JSchoreels' 331k-parameter one (`crate::rwkv::alternate`,
-//! the fork's second compile of the engine), picked by the model file the app
-//! passes (kuma3's Settings > RWKV model). Both engines take the same inputs;
-//! the small one gets copies of its own types.
-//!
-//! Since the fork's build 115 a model size (Big, Small, Tiny) is a two-head
-//! model (curve, intervals, S90) and an Instant model; with presets using
-//! both RWKV-Instant and RWKV-Curve both run as a [Engine::Pair] replaying
-//! the same history (the desktop's paired runtime, `crate::rwkv::runtime`).
-
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -24,24 +13,18 @@ use crate::rwkv::StatePrecision;
 pub(super) enum Engine {
     Big(rwkv::RwkvInference),
     Small(rwkv_small::RwkvInference),
-    /// The two-head model for RWKV-Curve and the Instant model for
-    /// RWKV-Instant's recall, each with its own state.
     Pair {
         curve: Box<Engine>,
         instant: Box<Engine>,
     },
 }
 
-/// See [rwkv::RwkvInference::state_snapshot].
 pub(super) enum Snapshot {
     Big(rwkv::RwkvStateSnapshot),
     Small(rwkv_small::RwkvStateSnapshot),
-    /// The curve model's, the instant model's, and their joined cache state.
     Pair(Box<Snapshot>, Box<Snapshot>, Vec<u8>),
 }
 
-/// The small model's weights carry its 3-power-curve head (`gru_w_weight`);
-/// the big model's file has no such tensor.
 fn is_small_model(weights: &[u8]) -> bool {
     weights.windows(12).any(|name| name == b"gru_w_weight")
 }
@@ -122,11 +105,6 @@ fn small_inputs(inputs: Vec<ReviewInput>) -> Vec<rwkv_small::ReviewInput> {
         .collect()
 }
 
-/// The fork's Tiny instant ensemble (SM170): the weight of the Instant model's
-/// logit in a pair's recall, when both models are the six-layer Tiny (SM130).
-/// kuma3 loads models by file, so the pair is known by its layer plan; the
-/// other sizes answer with their Instant model alone (the fork's
-/// `instant_ensemble_weight`).
 fn instant_ensemble_weight(curve: &Engine, instant: &Engine) -> Option<f64> {
     let six_layer = |engine: &Engine| matches!(engine, Engine::Small(engine) if engine.module_layers() == [1, 2, 1, 1, 1]);
     (six_layer(curve) && six_layer(instant)).then_some(rwkv::TINY_INSTANT_ENSEMBLE_WEIGHT)
@@ -161,7 +139,6 @@ impl Engine {
             };
             Self::Small(engine)
         } else {
-            // the fork's build 115 big models (SM91s2, SM99) are leak-free too
             let engine = rwkv::RwkvInference::load_with_precision(
                 path,
                 target_retention,
@@ -176,8 +153,6 @@ impl Engine {
         })
     }
 
-    /// A size's two models side by side: both must load with the same
-    /// precision and input rule.
     pub(super) fn load_pair(
         curve: PathBuf,
         instant: PathBuf,
@@ -235,8 +210,6 @@ impl Engine {
         }
     }
 
-    /// A pair's states are stored one after the other, the curve model's
-    /// first (each is self-delimiting).
     pub(super) fn read_warm_up_states(&mut self, input: &mut impl io::Read) -> io::Result<()> {
         match self {
             Self::Big(engine) => engine.read_warm_up_states(input),
@@ -270,9 +243,6 @@ impl Engine {
             Self::Small(engine) => {
                 engine.warm_up_reviews(small_inputs(reviews), record_predictions)
             }
-            // both models see every answer, in parallel; the recorded
-            // predictions are RWKV-Instant's recall (the Tiny pair's: both
-            // models' blended)
             Self::Pair { curve, instant } => {
                 let weight = instant_ensemble_weight(curve, instant).filter(|_| record_predictions);
                 let curve_reviews = reviews.clone();
@@ -301,10 +271,6 @@ impl Engine {
         }
     }
 
-    /// RWKV-Curve for one card from its warm-up state: the four answers'
-    /// unrounded intervals in days at the input's target retentions, and
-    /// their S90s (the desktop's `predict_many`: a query pass plus one per
-    /// simulated answer).
     pub(super) fn curve_from_warm_up(
         &mut self,
         input: ReviewInput,
@@ -328,15 +294,10 @@ impl Engine {
         .unwrap_or_default())
     }
 
-    /// RWKV-Curve's current curve of each card from its warm-up state: the
-    /// whole-day interval where it meets the input's Good target, and its
-    /// S90 (what "Reschedule Cards with RWKV-Curve Intervals" applies).
     pub(super) fn curve_current_many(
         &mut self,
         inputs: Vec<ReviewInput>,
     ) -> io::Result<Vec<(Option<u32>, Option<f32>)>> {
-        // ponytail: predict_many runs the 4 answer passes too; a query-only
-        // variant if a big deck is slow to reschedule
         Ok(match self {
             Self::Big(engine) => {
                 let requests = inputs
@@ -401,9 +362,6 @@ impl Engine {
         }
     }
 
-    /// Workload simulations schedule with the curve: a pair runs them on its
-    /// two-head model, as the desktop's paired runtime. The state is left
-    /// unchanged.
     pub(super) fn simulate_workload_from_warm_up(
         &self,
         inputs: Vec<rwkv::RwkvWorkloadSimulationInput>,
@@ -563,10 +521,6 @@ mod tests {
         (reviews, query)
     }
 
-    /// Each size's pair answers RWKV-Instant's recall as its Instant model
-    /// alone (the six-layer Tiny pair: blended with its two-head model's, the
-    /// fork's SM170) and RWKV-Curve as its two-head model alone, and its
-    /// saved state loads back to the same answers.
     #[test]
     fn a_pair_is_its_two_models_side_by_side() {
         let load = |file: &str| {
@@ -576,7 +530,6 @@ mod tests {
         for (two_head, instant_model) in [
             ("sm92/weights.f32.bin", "sm98/weights.f32.bin"),
             ("sm106/weights.f32.bin", "sm101/weights.f32.bin"),
-            // the fork's build 118 Small and six-layer Tiny
             ("sm118/weights.f32.bin", "sm113/weights.f32.bin"),
             ("sm130th/weights.f32.bin", "sm130io/weights.f32.bin"),
             ("RWKV_trained_on_5000_10000.bin", "sm99/weights.f32.bin"),
@@ -640,7 +593,6 @@ mod tests {
             }
             assert_eq!(intervals(&mut pair), intervals(&mut curve), "{two_head}");
 
-            // the state file's part: both states and the joined cache
             let snapshot = pair.state_snapshot();
             let mut bytes = Vec::new();
             snapshot.write_warm_up_states(&mut bytes).unwrap();
@@ -659,8 +611,6 @@ mod tests {
             restored
                 .restore_cache_state(snapshot.cache_state())
                 .unwrap();
-            // the file keeps some states in half floats: compare with each model
-            // saved and restored alone
             let round_trip = |engine: &Engine, file: &str| {
                 let snapshot = engine.state_snapshot();
                 let mut bytes = Vec::new();

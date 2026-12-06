@@ -1,11 +1,6 @@
 // Copyright: Ankitects Pty Ltd and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-//! Host check of the offline RWKV layer: prepares a collection the way
-//! AnkiDroid does, builds deck counts, and prints each scored card.
-//!
-//! usage: rwkv_offline_host <collection.anki2> <model.bin> [out.csv]
-
 use std::env;
 use std::fs::File;
 use std::io::BufWriter;
@@ -47,7 +42,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         start.elapsed().as_millis()
     );
 
-    // "Rebuild RWKV State": a full replay must give the same scores again
     let before_rebuild = {
         DecksService::deck_tree(&mut col, DeckTreeRequest { now: 0 }).ok();
         all_scores(&mut col)?
@@ -76,9 +70,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         status.reviews_replayed,
     );
 
-    // A new start (collection closed and opened again, as when the app
-    // restarts) loads the saved state file instead of replaying the history,
-    // and must give the same scores.
     let state_file = std::path::Path::new(&args[1]).with_extension("rwkv-offline");
     let before_reopen = {
         instant_pass(&mut col)?;
@@ -123,8 +114,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Forecast: "now" must equal the installed scores; later times only move
-    // the clock, so recall can only change by time passing.
     let start = Instant::now();
     let forecast = SchedulerService::rwkv_offline_forecast(
         &mut col,
@@ -156,10 +145,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         due(2),
         due(3),
     );
-    // due now - waiting + minimum cards must equal the deck list's review counts
     let minimum = forecast.cards.iter().filter(|c| c.minimum_today).count();
     let waiting = forecast.cards.iter().filter(|c| c.waiting).count();
-    // a top deck whose preset is not RWKV-Instant shows 0: count its children then
     let deck_list: u32 = tree
         .children
         .iter()
@@ -200,13 +187,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if args.get(4).map(String::as_str) == Some("lag") {
         let deck: i64 = args[5].parse()?;
-        // optional answer count (30): 200+ reaches a state-file save
         let answers = args.get(6).map_or(Ok(30), |n| n.parse())?;
         return lag_check(col, deck, now, answers);
     }
     if args.get(4).map(String::as_str) == Some("probe") {
         let deck: i64 = args[5].parse()?;
-        // rating for each answer: 1 Again, 3 Good (default)
         let rating: i32 = args.get(6).map_or(Ok(3), |n| n.parse())?;
         return probe_check(col, deck, now, rating);
     }
@@ -230,10 +215,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The stats page's RWKV calibration data: the first call starts a recording
-/// replay in the background; it is saved with the state and loaded with it by
-/// the next start; answers extend it; "Rebuild RWKV State" records the same
-/// numbers again. Prints its log loss against the answers.
 fn calibration_check(
     mut col: Col,
     col_path: &str,
@@ -326,7 +307,6 @@ fn calibration_check(
             before + index as i64,
         )?;
     }
-    // the answers' revlog ids are the time they were saved
     let mut asked = ids;
     asked.extend(before..=millis() + 1000);
     let after = calibration(&mut col, asked.clone())?;
@@ -358,8 +338,6 @@ fn calibration_check(
     println!("incremental vs rebuilt: worst difference {worst:.6}");
     assert!(worst < 1e-3);
 
-    // the whole history (for FSRS's validation folds): recorded again from
-    // the start; the newest 30% must come out the same
     let started = Instant::now();
     assert!(calibration_of(&mut col, vec![], true)?.started);
     while !calibration_of(&mut col, vec![], true)?.available {
@@ -370,7 +348,6 @@ fn calibration_check(
         started.elapsed().as_secs()
     );
     let all = calibration_of(&mut col, asked.clone(), true)?;
-    // a plain request is answered from it without a new replay
     assert!(calibration(&mut col, vec![])?.available);
     let all: std::collections::HashMap<_, _> =
         all.review_ids.into_iter().zip(all.predictions).collect();
@@ -408,9 +385,6 @@ fn all_scores(
     Ok(scores)
 }
 
-/// Answer three scored cards through the service (as AnkiDroid does), then
-/// check that the incrementally updated model state gives the same scores as
-/// a fresh replay of the whole history.
 fn answer_check(
     mut col: anki::collection::Collection,
     col_path: &str,
@@ -423,14 +397,12 @@ fn answer_check(
         review_total(&mut col, now)?
     );
     let mut answered: Vec<i64> = before.iter().take(3).map(|(card_id, _)| *card_id).collect();
-    // The card answered Good is answered once more: a same-day repeat.
     answered.push(answered[2]);
     for (index, cid) in answered.iter().enumerate() {
         let states = SchedulerService::get_scheduling_states(
             &mut col,
             anki_proto::cards::CardId { cid: *cid },
         )?;
-        // Again, Hard, Good
         let (new_state, rating) = match index {
             0 => (states.again.clone(), 0),
             1 => (states.hard.clone(), 1),
@@ -474,8 +446,6 @@ fn answer_check(
     }
     col.close(None)?;
 
-    // A new start with the state file (saved before these answers: only the
-    // new reviews are replayed), then one without it (the whole history).
     let state_file = std::path::Path::new(col_path).with_extension("rwkv-offline");
     for label in ["start with the state file", "fresh replay"] {
         if label == "fresh replay" {
@@ -490,8 +460,6 @@ fn answer_check(
         col.close(None)?;
     }
 
-    // Undo of an answer: the history changed under the state, so it is
-    // rebuilt on its own thread; the deck list must not wait for it.
     let mut col = CollectionBuilder::new(col_path).build()?;
     prepare_and_wait(&mut col, model_path)?;
     DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
@@ -509,8 +477,6 @@ fn answer_check(
     )?;
     DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     col.undo()?;
-    // The app's ready poll can be the first call to see the changed history:
-    // "not ready" while it rebuilds, not an error (it crashed the app, v36).
     let status = replay_status(&mut col)?;
     assert!(
         !status.available,
@@ -545,15 +511,12 @@ fn answer_check(
 
 type Col = anki::collection::Collection;
 
-/// The deck list's review counts, top-level decks added up.
 fn review_total(col: &mut Col, now: i64) -> anki::error::Result<u32> {
     let tree = DecksService::deck_tree(col, DeckTreeRequest { now })?;
     Ok(tree.children.iter().map(|deck| deck.review_count).sum())
 }
 type Progress = anki_proto::scheduler::RwkvOfflineInstantPassProgress;
 
-/// The prepare call returns while the runtime is still being built on its own
-/// thread (as on the phone); this waits for it, so the checks see RWKV scores.
 fn prepare_and_wait(col: &mut Col, model_path: &str) -> anki::error::Result<()> {
     SchedulerService::rwkv_prepare_offline(
         col,
@@ -561,7 +524,6 @@ fn prepare_and_wait(col: &mut Col, model_path: &str) -> anki::error::Result<()> 
             model_path: model_path.into(),
             state_precision: state_precision(),
             model_kind: std::env::var("KUMA3_RWKV_MODEL_KIND").unwrap_or_default(),
-            // a size's Instant model (the pair, or alone without RWKV-Curve)
             instant_model_path: std::env::var("KUMA3_RWKV_INSTANT_MODEL").unwrap_or_default(),
             single_model: std::env::var("KUMA3_RWKV_SINGLE_MODEL").is_ok(),
         },
@@ -569,9 +531,6 @@ fn prepare_and_wait(col: &mut Col, model_path: &str) -> anki::error::Result<()> 
     wait_ready(col)
 }
 
-/// Waits for a runtime being built on its own thread (after prepare or undo).
-/// A model that fails to load disables RWKV without a status of its own: give
-/// up after 10 minutes instead of waiting forever.
 fn wait_ready(col: &mut Col) -> anki::error::Result<()> {
     let started = Instant::now();
     while !replay_status(col)?.available {
@@ -601,8 +560,6 @@ fn instant_pass(col: &mut Col) -> anki::error::Result<Progress> {
     )
 }
 
-/// Answers `card_id` with `new_state` (`rating` 0 Again .. 3 Easy), 5 s taken,
-/// as the app does.
 fn answer(
     col: &mut Col,
     card_id: i64,
@@ -626,7 +583,6 @@ fn answer(
     Ok(())
 }
 
-/// How many cards differ between two score lists, and the worst ones.
 fn report(label: &str, a: &[(i64, f32)], b: &[(i64, f32)]) {
     assert_eq!(a.len(), b.len());
     let mut diffs: Vec<(f32, i64, f32, f32)> = a
@@ -653,8 +609,6 @@ fn report(label: &str, a: &[(i64, f32)], b: &[(i64, f32)]) {
     }
 }
 
-/// Review 30 cards of `deck` (Good) the way the app does, timing the fetch of
-/// the next card and the answer separately.
 fn lag_check(
     mut col: anki::collection::Collection,
     deck: i64,
@@ -728,8 +682,6 @@ fn tree_review_count(node: &anki_proto::decks::DeckTreeNode, deck: i64) -> Optio
         .find_map(|child| tree_review_count(child, deck))
 }
 
-/// The deck list's review count for `deck` next to what the study queue
-/// holds, before each answer (real time, 2 s apart), until the queue is empty.
 fn probe_check(
     mut col: anki::collection::Collection,
     deck: i64,
@@ -747,7 +699,6 @@ fn probe_check(
         let tree = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
         let tree_ms = start.elapsed().as_millis();
         let start = Instant::now();
-        // the deck list's forecast line (RwkvForecast.kt OFFSETS)
         SchedulerService::rwkv_offline_forecast(
             &mut col,
             RwkvOfflineForecastRequest {
@@ -799,10 +750,6 @@ fn probe_check(
     Ok(())
 }
 
-/// RWKV-Curve on `deck`, its preset switched to Curve in this copy: the answer
-/// buttons of the first `cards` cards of its queue with FSRS and with Curve
-/// (and how long Curve's took), then a Good answer on the first, whose
-/// stability must be Curve's S90 for Good, not FSRS's.
 fn curve_check(
     mut col: Col,
     deck: i64,
@@ -830,8 +777,6 @@ fn curve_check(
         let ms = start.elapsed().as_millis();
         Ok((col.describe_next_states(&states)?, ms))
     };
-    // one switch per pass: a preset change makes the next RWKV call check the
-    // history, which isn't Curve's cost
     set_curve(&mut col, false)?;
     let fsrs: Vec<_> = ids
         .iter()
@@ -856,15 +801,12 @@ fn curve_check(
         col.undo()?;
         Ok(stability)
     };
-    // Curve first: the undo changes the history under the model state, which
-    // is then rebuilt in the background (Curve falls back to FSRS meanwhile)
     let curve = stability(&mut col, true)?;
     let fsrs = stability(&mut col, false)?;
     println!("CURVE Good on {cid}: stability FSRS {fsrs:.3} d, Curve (S90) {curve:.3} d");
     Ok(())
 }
 
-/// Switches `deck`'s preset to RWKV-Curve (or back to FSRS) in this copy.
 fn use_curve(col: &mut Col, deck: i64, on: bool) -> Result<(), Box<dyn std::error::Error>> {
     use anki::services::DeckConfigService;
     let dcid = col
@@ -889,9 +831,6 @@ fn use_curve(col: &mut Col, deck: i64, on: bool) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// "Reschedule Cards with RWKV-Curve Intervals" on `deck` (switched to
-/// Curve in this copy): how many cards changed, and a few of them before and
-/// after (interval, due day, stability).
 fn curve_reschedule_check(mut col: Col, deck: i64) -> Result<(), Box<dyn std::error::Error>> {
     use anki::services::CardsService;
     use_curve(&mut col, deck, true)?;
@@ -933,16 +872,10 @@ fn curve_reschedule_check(mut col: Col, deck: i64) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// KUMA3_RWKV_PRECISION (f32, int8, int4); unset: the app's default (int8).
 fn state_precision() -> String {
     std::env::var("KUMA3_RWKV_PRECISION").unwrap_or_default()
 }
 
-/// "Use faster, approximate queue updates" (Pasha, 2026-11-28: with it on,
-/// Good/Again seemed not to reschedule cards). Turns RWKV-Instant and the
-/// option on (or off) for `deck`'s preset in this copy, answers `answers`
-/// cards Again/Good in turn as the app does, and checks that each answer
-/// changed the card and that no card answered Good comes back.
 fn approx_check(
     mut col: Col,
     deck: i64,

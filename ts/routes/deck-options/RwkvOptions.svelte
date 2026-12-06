@@ -48,7 +48,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     let forceBuildingRwkvStateCache = false;
 
-    // Phones: the backend's offline layer (rslib/src/scheduler/rwkv/offline.rs)
     let rebuildingOfflineRwkvState = false;
     let offlineRwkvStatus = "";
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,14 +66,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     function offlineRwkvCounts(progress: RwkvOfflineInstantPassProgress): string {
         const reviews = Number(progress.reviewsAbsorbed).toLocaleString();
-        // status_only reports the last deck-list scoring: 0 right after a load
         if (!progress.scored) {
             return `${reviews} reviews absorbed`;
         }
         return `${reviews} reviews absorbed, ${progress.scored.toLocaleString()} cards scored`;
     }
 
-    /** Why RWKV is not active: failed to build, still loading, or neither. */
     function offlineRwkvInactive(progress: RwkvOfflineInstantPassProgress): string {
         if (progress.buildError) {
             return `RWKV failed to load: ${progress.buildError}. Save the options to retry.`;
@@ -95,7 +92,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             offlineRwkvStatus = progress.available
                 ? `RWKV is active: ${offlineRwkvCounts(progress)}.`
                 : offlineRwkvInactive(progress);
-            // loading (no runtime, no error): ask again until it is in
             clearTimeout(statusTimer);
             if (!progress.available && !progress.buildError && statusTries++ < 150) {
                 statusTimer = setTimeout(() => void refreshOfflineRwkvStatus(), 2000);
@@ -209,7 +205,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
     }
 
-    // Phones: the backend reschedules itself (offline.rs rwkv_offline_curve_reschedule).
     let curveRescheduleStatus = "";
 
     async function rescheduleRwkvReviewCards(): Promise<void> {
@@ -221,8 +216,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 await saveRwkvDeckOptions();
                 await postProto("rescheduleRwkvReviewCards", deck, Empty);
             } else {
-                // Saving closes this page on phones (the request below was
-                // lost), so the saved presets are rescheduled.
                 const changes = await postProto(
                     "rwkvOfflineCurveReschedule",
                     deck,
@@ -384,8 +377,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
             <details class="rwkv-advanced" open={study}>
                 <summary>{tr.deckConfigAdvancedTitle()}</summary>
-                <!-- kuma3 fills these from its own settings and stores them there on save
-                     (Settings > kuma3 > RWKV model, Use one model for RWKV). -->
                 <RwkvModelOptions {state} disabled={rwkvActionInProgress} />
 
                 {#if $config.rwkvReviewInstantOrderEnabled}

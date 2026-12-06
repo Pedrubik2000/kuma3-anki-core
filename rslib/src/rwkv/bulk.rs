@@ -30,12 +30,6 @@ use std::sync::Mutex;
 
 use super::*;
 
-/// Rows per bulk replay chunk (the fork: 8,192). kuma3: a chunk holds the f32
-/// states of every card and note it touches, so the big model uses a quarter
-/// (a 203k-review replay on a PC peaked at 1.33 GB instead of 1.83 GB, 16.4 s
-/// instead of 14.7 s). The small model's states are ~6x smaller and its
-/// per-chunk work dominated at 2,048 rows: a 203k-review rebuild on a Pixel 8a
-/// took 130 s, at 16,384 rows 50 s.
 const BULK_CHUNK_ROWS: usize = if SMALL_MODEL { 16_384 } else { 2_048 };
 
 #[derive(Clone, Copy)]
@@ -751,8 +745,6 @@ fn layer_states(initial: Option<ModuleState>, layer_count: usize) -> io::Result<
     Ok(layers)
 }
 
-/// One module's streams over a run of rows: their decoded layer states and
-/// the rows' value residuals.
 struct ModuleWork {
     plan: ModulePlan,
     stream_layers: Vec<Vec<LayerState>>,

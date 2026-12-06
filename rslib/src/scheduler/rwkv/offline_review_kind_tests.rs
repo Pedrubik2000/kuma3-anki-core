@@ -77,7 +77,6 @@ fn normal_review_with_a_future_due_date_uses_review_kind() -> Result<()> {
     else {
         panic!("expected normal review");
     };
-    // Anki normalizes the scheduling state of a normal-deck card to today.
     assert_eq!(review.elapsed_days, review.scheduled_days);
     enable_rwkv(&mut col)?;
     assert_eq!(
@@ -255,7 +254,6 @@ fn curve_uses_the_scheduler_elapsed_time_for_a_learning_step() -> Result<()> {
         RevlogReviewKind::Learning
     );
 
-    // Simulate a learning due time that no longer reflects the last answer.
     let mut edited = col.storage.get_card(card)?.unwrap();
     edited.due -= 30;
     let _ = col.update_cards_maybe_undoable(vec![edited], true)?;

@@ -2,19 +2,6 @@
 Copyright: Ankitects Pty Ltd and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
-<!--
-kuma3 (phones): the desktop "RWKV forecast" add-on's deck options part. Under desired
-retention: this preset's review cards due / near / safe now at the current vs the selected
-desired retention, and a dot bar (one dot per card at its recall now, red line at the selected
-DR). Recall does not depend on the target, so typing a DR only moves the line. Every number
-means "if you stop reviewing now". Recall comes from the backend (`rwkv_offline_forecast`
-in rslib/src/scheduler/rwkv/offline.rs).
-
-"minimum" (blue) = cards that are not due but are in today's reviews to reach "minimum reviews
-per day"; "waiting" = due cards the deck list leaves out until enough other cards were answered
-(minimum intervening reviews). For the current DR both come from the backend's own deck count;
-for a typed DR the minimum is estimated (see minimumAt).
--->
 <script lang="ts">
     import {
         RwkvOfflineForecastRequest,
@@ -23,21 +10,18 @@ for a typed DR the minimum is estimated (see minimumAt).
     import { postProto } from "@generated/post";
     import { onDestroy } from "svelte";
 
-    /** The preset's name, escaped for a search. */
     export let presetSearch: string;
-    /** The desired retention being typed. */
     export let selected: number;
 
     const NEAR_MARGIN = 0.03;
     const AXIS_MIN = 0.6;
-    const DOT_STEP = 6; // px between stacked dots (less when the tallest stack passes MAX_HEIGHT)
+    const DOT_STEP = 6;
     const MAX_HEIGHT = 70;
-    const BIN = 0.006; // recall width of one stack (about one dot wide on a phone)
+    const BIN = 0.006;
 
     type Card = { recall: number; target: number; minimum: boolean; waiting: boolean };
     let cards: Card[] | null = null;
     let status = "computing…";
-    // while RWKV loads (no runtime yet, no error): ask again every POLL_MS
     const POLL_MS = 2000;
     const MAX_TRIES = 150;
     let tries = 0;
@@ -54,14 +38,13 @@ for a typed DR the minimum is estimated (see minimumAt).
                 RwkvOfflineForecastResponse,
             );
             if (search !== presetSearch) {
-                return; // the preset changed while this one was computing
+                return;
             }
             if (!reply.available) {
                 cards = null;
                 if (reply.buildError) {
                     status = `RWKV failed to load: ${reply.buildError}. Save the options to retry.`;
                 } else {
-                    // the forecast call starts the build; ask again until it is in
                     status = "RWKV is loading on this device…";
                     if (tries++ < MAX_TRIES) {
                         clearTimeout(timer);
@@ -83,7 +66,6 @@ for a typed DR the minimum is estimated (see minimumAt).
         }
     }
 
-    // a function, so the reactive statement depends on presetSearch only (not timer/tries)
     function restart(search: string): void {
         tries = 0;
         clearTimeout(timer);
@@ -92,12 +74,6 @@ for a typed DR the minimum is estimated (see minimumAt).
     $: restart(presetSearch);
     onDestroy(() => clearTimeout(timer));
 
-    /**
-     * The cards "minimum reviews per day" adds at `target`. At the current DR, the backend's.
-     * Otherwise: today's total (counted due + minimum) stays while the minimum is not reached,
-     * filled with the lowest-recall cards that are not due at `target`.
-     * ponytail: per preset, ignores parent decks' own minimums; exact only at the current DR.
-     */
     function minimumAt(list: Card[], target: number): Set<Card> {
         if (list.every((c) => Math.abs(c.target - target) < 1e-4)) {
             return new Set(list.filter((c) => c.minimum));
@@ -274,7 +250,6 @@ for a typed DR the minimum is estimated (see minimumAt).
         background: var(--canvas-elevated);
     }
 
-    /* one colour per kind: the column heading's text and its dots */
     .due {
         --kind: #ef5350;
     }

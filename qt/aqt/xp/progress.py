@@ -1,11 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP game's link to the collection (the phone's XpGame.readNotes / writeNote / pickBoss).
-
-Progress is shared with the phone and kuma3 Skins: every device keeps its own part in its own `🐻 Anki XP progress`
-note (fields Device, Data; card suspended in the kumapie deck); all parts add up to one XP. The streak is the review
-streak from the revlog, as the heatmap counts it.
-"""
 
 from __future__ import annotations
 
@@ -24,7 +18,6 @@ DAY_MS = 86_400_000
 
 
 def review_days(col: Collection) -> set[int]:
-    """Days with a review, as days ago (0 = today, Anki's day cutoff); manual reschedules don't count."""
     cutoff = int(col.sched.day_cutoff) * 1000
     return {
         (cutoff - 1 - int(i)) // DAY_MS
@@ -34,7 +27,6 @@ def review_days(col: Collection) -> set[int]:
 
 
 def streaks(days: set[int]) -> tuple[int, int, bool]:
-    """(current, longest, reviewed today): today counts once reviewed; until then the streak runs to yesterday."""
     today = 0 in days
     cur = 0
     d = 0 if today else 1
@@ -51,7 +43,6 @@ def streaks(days: set[int]) -> tuple[int, int, bool]:
 
 
 def read_notes(col: Collection, game: Game) -> None:
-    """Every other device's part (the phone's, kuma3 Skins', other PCs') and the review streak."""
     try:
         game.review_streak, game.longest_streak, game.reviewed_today = streaks(
             review_days(col)
@@ -74,9 +65,6 @@ def read_notes(col: Collection, game: Game) -> None:
 
 
 def write_note(col: Collection, game: Game, create: bool = True) -> None:
-    """This device's part into its note (made with its note type the first time, which is undoable: only when the
-    reviewer closes, create=True). An update leaves no undo entry and keeps Anki's undo (kuma3's rslib change), so
-    it is written after every answer."""
     try:
         data = json.dumps(game.mine, ensure_ascii=False, separators=(",", ":"))
         nt = col.models.by_name(PROGRESS)
@@ -111,7 +99,6 @@ def write_note(col: Collection, game: Game, create: bool = True) -> None:
 
 
 def pick_boss(col: Collection, game: Game, deck_id: int) -> None:
-    """Today's boss for the deck: its due card with the most lapses (1+), or none."""
     if not game.needs_boss(deck_id):
         return
     try:

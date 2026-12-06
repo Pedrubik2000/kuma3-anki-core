@@ -87,15 +87,12 @@ fn preview_does_not_apply_offline_or_desktop_curve_stability() -> Result<()> {
         col.storage.get_card(card_id)?.unwrap().memory_state,
         Some(before)
     );
-    // Desktop sends the selected S90 explicitly in CardAnswer metadata.
     answer(&mut col, card_id, Rating::Good, Some(12.5))?;
     assert_eq!(
         col.storage.get_card(card_id)?.unwrap().memory_state,
         Some(before)
     );
 
-    // Once the preview has returned to the home deck, a normal answer can
-    // still use an explicit Curve S90.
     answer(&mut col, card_id, Rating::Easy, Some(12.5))?;
     let after = col
         .storage

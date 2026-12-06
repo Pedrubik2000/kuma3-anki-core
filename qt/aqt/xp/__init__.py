@@ -1,7 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: Anki XP on the desktop (code\\kumapie_pc_plan.md, "kuma3 desktop"): the phone's XP game in the reviewer,
-sharing one XP and streak with the phone and kuma3 Skins through the progress notes. Tools > Anki XP turns it off."""
 
 from __future__ import annotations
 
@@ -30,7 +28,6 @@ def setup(mw: AnkiQt) -> XpReview:
 
     def opened() -> None:
         action.setChecked(review.on)
-        # the toolbar and the widgets' style were set before the profile (and its Anki XP switch) was known
         review.look.restyle()
         mw.toolbar.draw()
 
@@ -38,11 +35,11 @@ def setup(mw: AnkiQt) -> XpReview:
 
     def toggled(on: bool) -> None:
         if on == review.on:
-            return  # the profile opening: nothing changed
+            return
         review.set_on(on)
         review.look.restyle()
         mw.toolbar.draw()
-        mw.reset()  # the screen again, with or without the XP look
+        mw.reset()
 
     qconnect(action.toggled, toggled)
     mw.form.menuTools.addSeparator()

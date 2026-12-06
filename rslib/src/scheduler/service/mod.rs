@@ -1377,9 +1377,6 @@ fn fsrs_calibration_search_for_config(
 }
 
 impl Backend {
-    /// kuma3: the fork's cache rebuild, also without the validation folds
-    /// (only each preset's current parameters over the whole history: one
-    /// pass instead of training FSRS once per fold).
     fn rebuild_fsrs_review_retrievability_cache_with(
         &self,
         include_validation_folds: bool,

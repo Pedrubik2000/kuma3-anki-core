@@ -1,8 +1,5 @@
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
-"""kuma3: the Anki XP look on the desktop's web views while Anki XP is on, in light mode (it is a day theme, as on
-the phone). pages.css is the phone's (assets/xp/pages.css: only Anki's CSS variables and a few generic elements, so
-the Svelte pages - deck options, statistics, card info - follow it); look.css adds the desktop's own screens."""
 
 from __future__ import annotations
 
@@ -38,8 +35,6 @@ class XpLook:
         return "\n".join((HERE / n).read_text(encoding="utf-8") for n in names)
 
     def on_qss(self, buf: str) -> str:
-        """The Qt widgets (Browse, Add, Add-ons, every dialog): Fusion, so the stylesheet draws the same everywhere,
-        the XP face in the palette, and look.qss after Anki's own rules."""
         if not self.on:
             return buf
         from aqt import mw
@@ -62,8 +57,6 @@ class XpLook:
         return buf + self.css("look.qss")
 
     def restyle(self) -> None:
-        """Anki XP switched, or the profile (and its switch) just opened: Anki's palette and stylesheet again,
-        with or without on_qss."""
         from aqt import mw
 
         theme_manager._apply_palette(mw.app)
@@ -76,9 +69,6 @@ class XpLook:
                 self._windows.paint(w)
 
     def on_content(self, web_content: Any, context: object | None) -> None:
-        """Anki's own screens (stdHtml): deck list, overview, the toolbars, the reviewer's answer bar. Not the card
-        (its note type's styling) nor add-on pages (untested with these rules). The editor gets pages.css only
-        (Anki's colour variables), not look.css's button and toolbar rules."""
         from aqt.editor_legacy import Editor
         from aqt.deckbrowser import DeckBrowser, DeckBrowserBottomBar
         from aqt.overview import Overview, OverviewBottomBar
@@ -104,13 +94,12 @@ class XpLook:
         if not isinstance(context, screens):
             return
         web_content.head += f"<style>{self.css('pages.css', 'look.css')}</style>"
-        if mw.bottomWeb:  # the white strip under the deck list: the page behind the HTML is beige too
+        if mw.bottomWeb:
             from aqt.qt import QColor
 
             mw.bottomWeb.page().setBackgroundColor(QColor("#ece9d8"))
 
     def on_page(self, webview: Any) -> None:
-        """The Svelte pages (deck options, statistics, card info, …): pages.css after Anki's own style."""
         if not self.on:
             return
         congrats = "congrats" in webview.page().url().path()
@@ -119,13 +108,12 @@ class XpLook:
             "(() => { const s = document.createElement('style'); s.id = 'kuma3-xp';"
             f" s.textContent = {css}; document.head.appendChild(s); }})();"
         )
-        if congrats:  # the phone's Easter egg: the window's close box, 5 clicks
+        if congrats:
             webview.eval(self.css("congrats.js"))
         if "graphs" in webview.page().url().path():
             self.glance(webview)
 
     def glance(self, webview: Any) -> None:
-        """Statistics: "At a glance" for the page's deck and the "Player" box (the phone's XpGlance)."""
         from urllib.parse import parse_qs
 
         from aqt import mw
@@ -148,9 +136,6 @@ class XpLook:
 
 
 class _Windows(QObject):
-    """Anki's own windows only (nothing outside Anki changes): Luna blue title bars and square corners (Windows 11
-    lets an app set its caption colours and corner style), and the phone's CRT on top. A flat Luna blue, not the
-    gradient: that and the round caption buttons would need frameless windows with home-made bars (not worth it)."""
 
     def __init__(self, look: XpLook) -> None:
         super().__init__()
@@ -177,8 +162,7 @@ class _Windows(QObject):
             return
         import ctypes
 
-        default = 0xFFFFFFFF  # DWMWA_COLOR_DEFAULT
-        # COLORREF is 0x00BBGGRR: border #0831d9, caption #0054e3, text white; corners 1 = square, 0 = Windows' own
+        default = 0xFFFFFFFF
         for attr, color, off in (
             (33, 1, 0),
             (34, 0x00D93108, default),
@@ -191,12 +175,10 @@ class _Windows(QObject):
                     int(w.winId()), attr, ctypes.byref(value), ctypes.sizeof(value)
                 )
             except Exception:
-                return  # Windows 10: no caption colours or corners
+                return
 
 
 class _Crt(QWidget):
-    """The phone's CRT (XpChrome.kt Crt): a 1 px line at 30/255 black every 3 px, and on the main window the dark
-    rim (clear to 60 % of the half diagonal, then 80/255 black at the corners). Clicks go through it."""
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)

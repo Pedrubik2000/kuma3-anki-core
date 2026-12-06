@@ -28,7 +28,6 @@ pub(crate) const RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE: &str =
 const REVIEW_RETRIEVABILITY_CACHE_CLEANUP_FULL_SYNC_MARKER: &str =
     "reviewRetrievabilityCacheCleanupFullSync";
 const REVIEW_RETRIEVABILITY_CACHE_WRITE_SAVEPOINT: &str = "review_retrievability_cache_write";
-/// Effective desktop-compatible reset boundary for the card aliased as `c`.
 // The reset keys are read once through a subquery with `limit -1`, which stops
 // SQLite flattening it: it is then materialized with an automatic index. A
 // per-card point lookup in `config` (a WITHOUT ROWID table) reads the overflow
@@ -628,7 +627,6 @@ impl SqliteStorage {
             .map_err(Into::into)
     }
 
-    /// The newest scheduling answer not followed by a Forget reset.
     pub(crate) fn last_unreset_review(&self, card_id: CardId) -> Result<Option<RevlogId>> {
         self.db
             .prepare_cached(
@@ -782,14 +780,10 @@ impl SqliteStorage {
             .map(|(rows, active, _)| (rows, active))
     }
 
-    /// Also returns how many revlog rows were scanned and the newest one's id:
-    /// the whole revlog without `card_id` and ignored ids, so the replay stamp
-    /// needn't count it again.
     pub(crate) fn rwkv_historical_review_rows_with_cutoffs(
         &self,
         ignored_review_ids: &[RevlogId],
         preserved_learning_start_cutoffs: &HashMap<i64, i64>,
-        // Only this card's reviews (what is kept of a card depends only on its own).
         card_id: Option<CardId>,
     ) -> Result<(Vec<RwkvHistoricalReviewRow>, Vec<i64>, (u64, i64))> {
         let (ignored_clause, active_ignored_review_ids) = if ignored_review_ids.is_empty() {
@@ -819,11 +813,6 @@ impl SqliteStorage {
             (format!("and r.id not in {ids}"), active)
         };
         let card_clause = card_id.map_or(String::new(), |id| format!("and r.cid = {}", id.0));
-        // The cards and resets are joined here, not in SQL: a cards lookup per
-        // review and the resets read through the cid index (random reads into
-        // the table) made the query 5.6 s for 3.8M reviews, against 0.9 s for
-        // the scan of revlog alone. One card's resets do come through the
-        // index: the read after each answer used to compute every card's (3.3 s).
         let (cards_filter, resets_scan, resets_card) = match card_id {
             Some(id) => (
                 format!("where id = {}", id.0),
@@ -845,8 +834,6 @@ impl SqliteStorage {
                 ))
             })?
             .collect::<std::result::Result<_, _>>()?;
-        // Forget keeps the revlog. Honor its reset boundary even before the
-        // first new answer, including requests carrying legacy cutoffs.
         let latest_resets: HashMap<i64, i64> = self
             .db
             .prepare(&format!(
@@ -857,7 +844,6 @@ impl SqliteStorage {
             .collect::<std::result::Result<_, _>>()?;
         // Rows come back in rowid (review id) order, so no sort or window
         // function is needed; the per-card replay start is derived below.
-        // Which answers count is decided here too, so every row is seen.
         let sql = format!(
             "select r.id, r.cid, r.ease, r.time, r.type, cast(r.ivl as integer),
   cast(r.factor as integer)
@@ -2054,7 +2040,6 @@ order by e.id, e.cid"
             for review_index in 0..2_000_i64 {
                 let review_id = 10_000 + review_index * 3 + next(3) as i64;
                 let card_id = card_ids[next(card_ids.len() as u64) as usize];
-                // Bias towards learning rows so cards restart learning often.
                 let kind = [
                     RevlogReviewKind::Learning,
                     RevlogReviewKind::Learning,

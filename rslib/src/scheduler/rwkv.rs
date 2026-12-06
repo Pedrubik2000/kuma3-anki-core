@@ -55,7 +55,6 @@ struct RwkvHistoricalReplayOptions {
     preserved_learning_start_cutoffs: HashMap<i64, i64>,
     first_review_uses_creation: Option<bool>,
     recovery_checkpoint_max_age_millis: Option<i64>,
-    /// Visit only this card's reviews (the hash then covers only those).
     card_id: Option<CardId>,
 }
 
@@ -89,9 +88,6 @@ impl Collection {
             .walk(visit)
     }
 
-    /// The collection reads of `visit_rwkv_historical_reviews`. Walking what
-    /// they return needs no collection: kuma3's phone build does it on the
-    /// RWKV build thread, so a 4M-review history doesn't hold the collection.
     fn read_rwkv_historical_reviews(
         &mut self,
         mut input: RwkvHistoricalReviewFingerprintRequest,
@@ -111,9 +107,6 @@ impl Collection {
             )?;
         let timing = self.timing_today()?;
 
-        // Only an add-on overlay rule moves a card off its home deck's preset;
-        // without one, `walk` resolves the ids per home deck and no card is
-        // loaded.
         let has_overlay_rules = self.fsrs_preset_overlay_has_rules()?;
         let card_ids = if has_overlay_rules || input.dynamic_preset_replay {
             rows.iter()
@@ -163,19 +156,14 @@ impl Collection {
     }
 }
 
-/// A review history as read from the collection
-/// (`read_rwkv_historical_reviews`).
 struct RwkvHistoricalReviews {
     input: RwkvHistoricalReviewFingerprintRequest,
     options: RwkvHistoricalReplayOptions,
     ignored_review_ids: Vec<RevlogId>,
     rows: Vec<RwkvHistoricalReviewRow>,
     active_ignored_review_ids: Vec<i64>,
-    /// Revlog rows read for `rows`, and the newest one's id (all of revlog
-    /// for the whole history without ignored ids).
     revlog_scan: (u64, i64),
     timing: SchedTimingToday,
-    /// None: every card's preset is its home deck's.
     stable_preset_ids_by_card: Option<HashMap<CardId, i64>>,
     preset_routes: Vec<RwkvHistoricalPresetRoute>,
     decks_by_id: HashMap<DeckId, Deck>,
@@ -204,8 +192,6 @@ impl RwkvHistoricalReviews {
         let queried_review_count = rows.len() as u64;
         let checkpoint_review_count = options.recovery_checkpoint_max_age_millis.and_then(|age| {
             let cutoff = rows.last()?.review_id - age;
-            // Match the desktop checkpoint: retain at least one review in the
-            // prefix, and leave at least one review for recovery replay.
             let count = rows.partition_point(|row| row.review_id <= cutoff).max(1);
             (count < rows.len()).then_some(count)
         });
@@ -441,8 +427,6 @@ impl Collection {
         if card_ids.is_empty() {
             return Ok(RwkvReviewInputRowsForCardsResponse::default());
         }
-        // search_cids is unique: a repeated id (e.g. a just-answered card that
-        // is also among an approximate update's top cards) would fail the query
         let mut seen = HashSet::new();
         card_ids.retain(|id| seen.insert(*id));
 
@@ -867,8 +851,6 @@ impl Collection {
                         .is_some_and(|time| time.0.saturating_mul(1000) <= cutoff)
                 })
         };
-        // A review changes mtime and reps; a synced boundary can change
-        // independently of either, so it must be part of the cache key.
         let key = |card: &Card| (card.mtime, card.reps, card.rwkv_history_reset_after);
         let cache = &self.state.rwkv_last_review_times;
         let missing_card_ids: Vec<_> = cards
@@ -1208,8 +1190,6 @@ struct RwkvHistoricalFingerprintReview {
     elapsed_seconds: i64,
 }
 
-/// The preset id `fsrs_presets_for_cards` gives a card of this home deck
-/// when no overlay rule moves it, with the same lookups and errors.
 fn rwkv_home_deck_stable_preset_id(
     deck_id: DeckId,
     decks_by_id: &HashMap<DeckId, Deck>,
@@ -1240,10 +1220,6 @@ fn rwkv_stable_preset_id(
     }
 }
 
-/// Match desktop's `_stable_preset_id`: deck ids are decimal i64s, while
-/// add-on ids (which start with `addon:`) use an eight-byte BLAKE2b digest.
-/// This is BLAKE2b configured for an eight-byte output, not a truncated
-/// 64-byte digest; the output length is part of BLAKE2's parameters.
 fn rwkv_stable_preset_id_from_string(id: &str) -> Option<i64> {
     if id.is_empty() {
         return None;
@@ -1486,8 +1462,6 @@ mod test {
 
     #[test]
     fn stable_preset_ids_match_desktop_blake2b_vectors() {
-        // Generated with Python hashlib.blake2b(..., digest_size=8), including
-        // a UTF-8 ID and a digest whose high bit must be cleared.
         for (id, expected) in [
             ("addon:test:moved", 334_249_656_965_035_719),
             (
@@ -1752,9 +1726,6 @@ mod test {
         Ok(())
     }
 
-    /// Without overlay rules the fingerprint resolves preset ids per deck; it
-    /// must give the per-card lookup's hash, and a rule that moves a card must
-    /// still change it.
     #[test]
     fn historical_fingerprint_agrees_with_the_per_card_preset_lookup() -> Result<()> {
         use crate::scheduler::fsrs::preset::AddonFsrsPreset;
@@ -1809,7 +1780,6 @@ mod test {
             simulator_rules: Vec::new(),
         };
 
-        // a rule that moves no card: per-card lookup, same history
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
             &overlay(format!("cid:{}", card_ids[0].0 + 1_000_000)),
@@ -1817,7 +1787,6 @@ mod test {
         let by_card = col.rwkv_historical_review_fingerprint(request())?;
         assert_eq!(by_card.history_hash, by_deck.history_hash);
 
-        // a rule that moves a card changes the history
         col.set_config(
             FSRS_PRESET_OVERLAY_CONFIG_KEY,
             &overlay(format!("cid:{}", card_ids[0].0)),
@@ -2177,7 +2146,6 @@ mod test {
         assert_eq!(included.loaded_cards, 1);
         assert_eq!(included.rows.len(), 1);
 
-        // kuma3: an approximate queue update can ask for an answered card twice
         let repeated =
             col.rwkv_review_input_rows_for_cards(RwkvReviewInputRowsForCardsRequest {
                 card_ids: vec![card.id.0, card.id.0],

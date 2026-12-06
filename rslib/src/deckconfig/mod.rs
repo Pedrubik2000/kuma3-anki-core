@@ -191,8 +191,6 @@ impl DeckConfig {
         }
     }
 
-    /// kuma3: with new cards mixed into reviews, one new card after this many
-    /// reviews; None spreads them evenly (Anki's mix).
     pub(crate) fn reviews_per_new_card(&self) -> Option<u32> {
         serde_json::from_slice::<serde_json::Value>(&self.inner.other)
             .ok()?

@@ -393,9 +393,6 @@ fn apply_addon_grade_target(state: &mut CardState, target: f32, ctx: &CardStateU
     }
 }
 
-/// An external scheduler's unrounded intervals in days (RWKV-Curve), one per
-/// answer button, in place of FSRS's; the state machine then applies the
-/// short-interval, fuzz and load-balance rules to them as usual.
 fn use_external_intervals(state_ctx: &mut StateContext, intervals: [Option<f32>; 4]) {
     if let Some(states) = state_ctx.fsrs_next_states.as_mut() {
         for (item, interval) in [
@@ -442,10 +439,6 @@ impl Collection {
         let stored_queue = card.queue;
         let ctx = self.card_state_updater(card, base_override)?;
         let current = ctx.current_card_state();
-        // RWKV-Curve (a Curve preset, or Instant's Curve due dates) without the
-        // desktop's Python: the offline runtime gives the intervals its
-        // reviewer hands to `scheduling_states_with_intervals`. None (FSRS's
-        // intervals) when there is no offline runtime, e.g. on the desktop.
         let curve = if ctx.config.inner.rwkv_review_enabled && ctx.fsrs_next_states.is_some() {
             let targets = ctx
                 .dynamic_desired_retentions
@@ -518,7 +511,6 @@ impl Collection {
                     continue;
                 };
                 if ctx.config.inner.fsrs_dynamic_desired_retention_enabled {
-                    // Match the desktop add-on's native Dynamic DR branch.
                     let source = match self.card_state_updater(ctx.card.clone(), Some(target)) {
                         Ok(source) => source,
                         Err(error) => {
@@ -683,9 +675,6 @@ impl Collection {
         }
         let mut updater = self.card_state_updater(card, answer.desired_retention_override)?;
         if let Some(target) = addon_grade_target {
-            // Only opt in if the supplied state actually has the interval the
-            // grade rule would produce. Unsupported or externally modified
-            // states retain native DR.
             let mut state = answer.new_state;
             if updater.dynamic_desired_retentions.is_some()
                 && apply_addon_grade_target(&mut state, target, &updater)
@@ -745,8 +734,6 @@ impl Collection {
             )?;
         }
         if !is_preview && answer.rwkv_s90.is_none() && updater.config.inner.rwkv_review_enabled {
-            // the S90 of the Curve answer shown, as the desktop's
-            // `set_answer_rwkv_metadata` sends it
             answer.rwkv_s90 = self.rwkv_offline_curve_s90(answer.card_id, answer.rating.index());
         }
         if let Some(review_kind) = answer.rwkv_review_kind {
@@ -814,7 +801,6 @@ impl Collection {
             card.validate_custom_data()?;
         }
 
-        // kuma3: what Undo shows again when the queues can't record the answer
         let entry_before = answer
             .from_queue
             .then(|| QueueEntry::of_queued_card(&original))
@@ -1814,9 +1800,6 @@ pub(crate) mod test {
                 std::collections::HashMap::from([(card_id, 0.1)]),
             )?;
             assert_eq!(col.get_next_card()?.unwrap().card.id, card_id);
-            // kuma3: the card on screen stays first through a rescore
-            // (shown_card_stays_first_through_rwkv_rebuilds_and_undo); the
-            // fork's check is about a card that is not on screen
             col.state.shown_card = None;
             col.set_rwkv_review_queue_scores(
                 DeckId(1),
