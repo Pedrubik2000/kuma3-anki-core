@@ -46,6 +46,8 @@ use crate::storage::RWKV_HISTORY_RESET_AFTER_SQL;
 
 #[path = "offline_curve_targets.rs"]
 mod curve_targets;
+#[path = "offline_deck_counts.rs"]
+mod deck_counts;
 #[cfg(test)]
 #[path = "offline_review_kind_tests.rs"]
 mod review_kind_tests;
@@ -1008,8 +1010,8 @@ impl Collection {
             let scope = col
                 .rwkv_offline_shared_scope(&deck)?
                 .unwrap_or_else(|| deck.clone());
-            let mut cards =
-                col.rwkv_offline_scope_scores(runtime, &scope, QUEUE_SCORE_MAX_AGE_SECS, true)?;
+            let max_age = col.rwkv_offline_queue_score_max_age()?;
+            let mut cards = col.rwkv_offline_scope_scores(runtime, &scope, max_age, true)?;
             if scope.id != deck.id {
                 let tree = col.rwkv_offline_deck_tree_ids(&deck)?;
                 cards.retain(|card| tree.contains(&card.deck_id));
@@ -1352,20 +1354,6 @@ impl Collection {
             invalid_input!("RWKV is still getting ready: try again in a moment")
         };
         self.apply_rwkv_review_reschedule(items)
-    }
-
-    pub(crate) fn rwkv_offline_before_deck_counts(&mut self) {
-        let scored = self.with_rwkv_offline_runtime("deck counts", |col, runtime| {
-            col.rwkv_offline_sync_history(runtime)?;
-            col.rwkv_offline_install_deck_count_scores_inner(
-                runtime,
-                DECK_COUNT_SCORE_MAX_AGE_SECS,
-            )?;
-            Ok(())
-        });
-        if !scored {
-            self.clear_rwkv_deck_count_scores();
-        }
     }
 
     fn rwkv_offline_enabled(&self) -> bool {
@@ -1940,33 +1928,6 @@ impl Collection {
             }
         }
         Ok(scopes)
-    }
-
-    fn rwkv_offline_install_deck_count_scores_inner(
-        &mut self,
-        runtime: &mut RwkvOfflineRuntime,
-        max_age_secs: i64,
-    ) -> Result<usize> {
-        let scopes = self.rwkv_offline_instant_scopes()?;
-        self.clear_rwkv_deck_count_scores();
-        let mut scored = 0;
-        for scope in scopes {
-            let cards = self.rwkv_offline_scope_scores(runtime, &scope, max_age_secs, false)?;
-            scored += cards.len();
-            let entries = self.rwkv_offline_score_entries(&scope, &cards)?;
-            self.set_rwkv_deck_count_score_entries(scope.id, entries)?;
-            for child in self.storage.child_decks(&scope)? {
-                let tree = self.rwkv_offline_deck_tree_ids(&child)?;
-                let child_cards: Vec<_> = cards
-                    .iter()
-                    .filter(|card| tree.contains(&card.deck_id))
-                    .copied()
-                    .collect();
-                let entries = self.rwkv_offline_score_entries(&child, &child_cards)?;
-                self.set_rwkv_deck_count_score_entries(child.id, entries)?;
-            }
-        }
-        Ok(scored)
     }
 }
 
