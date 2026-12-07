@@ -12,7 +12,7 @@ use crate::tests::open_fs_test_collection;
 use crate::tests::CardAdder;
 use crate::tests::DeckAdder;
 
-fn offline_review_collection(
+pub(super) fn offline_review_collection(
     model_path: &str,
     interval: u32,
     approximate: bool,

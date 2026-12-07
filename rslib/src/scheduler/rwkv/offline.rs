@@ -44,6 +44,8 @@ use crate::scheduler::states::FilteredState;
 use crate::scheduler::states::NormalState;
 use crate::storage::RWKV_HISTORY_RESET_AFTER_SQL;
 
+#[path = "offline_curve_targets.rs"]
+mod curve_targets;
 #[cfg(test)]
 #[path = "offline_review_kind_tests.rs"]
 mod review_kind_tests;
@@ -192,7 +194,7 @@ pub(crate) struct RwkvOfflineRuntime {
     scopes: HashMap<DeckId, ScopeScores>,
     saved_review_count: Option<u64>,
     saving: Option<std::thread::JoinHandle<()>>,
-    curve_s90: HashMap<CardId, [Option<f32>; 4]>,
+    curve_predictions: HashMap<CardId, curve_targets::CurvePrediction>,
     calibration: Option<Calibration>,
 }
 
@@ -274,7 +276,7 @@ impl RwkvOfflineRuntime {
             scopes: HashMap::new(),
             saved_review_count: None,
             saving: None,
-            curve_s90: HashMap::new(),
+            curve_predictions: HashMap::new(),
             calibration: None,
         })
     }
@@ -640,7 +642,7 @@ impl Collection {
     pub(crate) fn invalidate_rwkv_offline_targets(&mut self) {
         if let Some(runtime) = self.state.rwkv_offline.as_mut() {
             runtime.scopes.clear();
-            runtime.curve_s90.clear();
+            runtime.curve_predictions.clear();
         }
         self.state.rwkv_retrievability_scores = None;
         self.state.rwkv_count_cards.clear();
@@ -1227,6 +1229,7 @@ impl Collection {
         enforce_grade_order: bool,
         timing: &SchedTimingToday,
     ) -> Option<[Option<f32>; 4]> {
+        self.rwkv_offline_forget_curve(card_id);
         if !self.rwkv_offline_enabled() {
             return None;
         }
@@ -1281,22 +1284,16 @@ impl Collection {
             if let Some(input) = debug {
                 eprintln!("CURVEDEBUG {input} intervals {intervals:?} s90s {s90s:?}");
             }
-            if runtime.curve_s90.len() >= 64 {
-                runtime.curve_s90.clear();
+            if runtime.curve_predictions.len() >= 64 {
+                runtime.curve_predictions.clear();
             }
-            runtime.curve_s90.insert(card_id, s90s);
+            runtime
+                .curve_predictions
+                .insert(card_id, curve_targets::CurvePrediction::new(s90s));
             curve = Some(intervals);
             Ok(())
         });
         curve
-    }
-
-    pub(crate) fn rwkv_offline_curve_s90(
-        &self,
-        card_id: CardId,
-        rating_index: usize,
-    ) -> Option<f32> {
-        self.state.rwkv_offline.as_ref()?.curve_s90.get(&card_id)?[rating_index]
     }
 
     pub(crate) fn rwkv_offline_curve_reschedule(
@@ -1436,7 +1433,7 @@ impl Collection {
                 .is_some()
         {
             runtime.scopes.clear();
-            runtime.curve_s90.clear();
+            runtime.curve_predictions.clear();
             self.state.rwkv_retrievability_scores = None;
             self.state.addon_retention_populations.clear();
             self.invalidate_rwkv_review_queue();
@@ -1973,6 +1970,9 @@ impl Collection {
     }
 }
 
+#[cfg(test)]
+#[path = "offline_refresh_elapsed_tests.rs"]
+mod refresh_elapsed_tests;
 #[cfg(test)]
 #[path = "offline_refresh_tests.rs"]
 mod refresh_tests;
