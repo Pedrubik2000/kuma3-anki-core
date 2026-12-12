@@ -442,8 +442,6 @@ impl QueueBuilder {
                 } else {
                     require!(self.add_due_card(card), "current review card was buried");
                 }
-                // Gathering exempts same-day reviews from the limit; the
-                // preserved card must not take a slot from another review.
                 if !self.card_ignores_review_limit(card) {
                     self.limits
                         .reserve_review(current_deck_id, original_deck_id)?;
