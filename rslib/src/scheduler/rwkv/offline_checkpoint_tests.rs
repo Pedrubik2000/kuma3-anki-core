@@ -34,6 +34,16 @@ fn add_review(col: &mut Collection, card_id: CardId, id: i64) {
     .unwrap();
 }
 
+fn make_review_cards(col: &mut Collection, card_ids: &[CardId]) -> Result<()> {
+    let mut cards = col.all_cards_for_ids(card_ids, false)?;
+    for card in &mut cards {
+        card.ctype = CardType::Review;
+        card.queue = CardQueue::Review;
+    }
+    let _ = col.update_cards_maybe_undoable(cards, true)?;
+    Ok(())
+}
+
 fn plan(
     col: &mut Collection,
     expected: Option<RwkvHistoricalReviewIdentity>,
@@ -56,6 +66,7 @@ fn a_change_after_the_checkpoint_replays_only_from_it() -> Result<()> {
     let (mut col, _dir) = open_fs_test_collection("rwkv-checkpoint");
     let first = CardAdder::new().add(&mut col)[0].id;
     let second = CardAdder::new().add(&mut col)[0].id;
+    make_review_cards(&mut col, &[first, second])?;
     let now = TimestampMillis::now().0;
     for (card, days) in [(first, 20), (second, 19), (first, 12), (second, 2)] {
         add_review(&mut col, card, now - days * DAY);
@@ -101,6 +112,7 @@ fn a_change_after_the_checkpoint_replays_only_from_it() -> Result<()> {
 fn a_change_before_the_checkpoint_replays_everything() -> Result<()> {
     let (mut col, _dir) = open_fs_test_collection("rwkv-checkpoint-old");
     let card = CardAdder::new().add(&mut col)[0].id;
+    make_review_cards(&mut col, &[card])?;
     let now = TimestampMillis::now().0;
     for days in [20, 15, 12, 2, 1] {
         add_review(&mut col, card, now - days * DAY);
