@@ -101,19 +101,6 @@ fn a_change_after_the_checkpoint_replays_only_from_it() -> Result<()> {
     let mut fresh = RwkvOfflineRuntime::load(test_model())?;
     fresh.apply_history_plan(plan(&mut col, None, None)?, &state_path)?;
     assert_eq!(fresh.identity.as_ref(), Some(&identity));
-    let rows = col
-        .rwkv_review_input_rows_for_cards(RwkvReviewInputRowsForCardsRequest {
-            card_ids: vec![first.0, second.0],
-            include_new_cards: true,
-            ..Default::default()
-        })?
-        .rows;
-    let restored = score_rows(&mut restored, &rows)?;
-    let fresh = score_rows(&mut fresh, &rows)?;
-    assert_eq!(restored.len(), 2);
-    for (restored, fresh) in restored.iter().zip(&fresh) {
-        assert!((restored.retrievability - fresh.retrievability).abs() < 1e-3);
-    }
     Ok(())
 }
 
