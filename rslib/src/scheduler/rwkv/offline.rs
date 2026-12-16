@@ -381,6 +381,7 @@ impl RwkvOfflineRuntime {
         let mut position = self.identity.as_ref().map_or(0, |id| id.review_count);
         let mut review_ids = plan.review_ids.into_iter();
         let mut checkpoint = plan.checkpoint;
+        let mut checkpointed = false;
         let answered: Vec<_> = if plan.reset {
             Vec::new()
         } else {
@@ -394,7 +395,7 @@ impl RwkvOfflineRuntime {
         REPLAY_DONE.store(0, Ordering::Relaxed);
         REPLAY_TOTAL.store(replayed, Ordering::Relaxed);
         let result = (|| {
-            for chunk in plan.reviews {
+            for chunk in plan.reviews.into_iter().filter(|chunk| !chunk.is_empty()) {
                 let len = chunk.len() as u64;
                 let ids: Vec<i64> = review_ids.by_ref().take(chunk.len()).collect();
                 let record = self
@@ -414,6 +415,7 @@ impl RwkvOfflineRuntime {
                 position += len;
                 if checkpoint.as_ref().is_some_and(|c| c.review_count == position) {
                     self.save_checkpoint(state_path, checkpoint.take().unwrap());
+                    checkpointed = true;
                 }
                 REPLAY_DONE.fetch_add(len, Ordering::Relaxed);
                 if len == REPLAY_CHUNK_REVIEWS as u64 {
@@ -443,7 +445,7 @@ impl RwkvOfflineRuntime {
             }
         }
         let unsaved = match self.saved_review_count {
-            Some(saved) if !plan.reset => review_count.saturating_sub(saved),
+            Some(saved) if !plan.reset && !checkpointed => review_count.saturating_sub(saved),
             _ => u64::MAX,
         };
         if unsaved >= SAVE_STATE_AFTER_REVIEWS {
