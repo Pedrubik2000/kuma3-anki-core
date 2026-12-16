@@ -1057,6 +1057,7 @@ impl Collection {
         if matches!(self.rwkv_offline_deck_uses_instant(deck_id), Ok(true)) {
             let started = Instant::now();
             let mut refresh_due = false;
+            let mut scored_answer = false;
             let patched = self.with_rwkv_offline_runtime("answer score", |col, runtime| {
                 let Some(deck) = col.storage.get_deck(deck_id)? else {
                     return Ok(());
@@ -1075,6 +1076,7 @@ impl Collection {
                     .remove(&card_id);
                 let intervening = col.rwkv_offline_intervening_reviews(&deck)?;
                 col.patch_answered_card_rwkv_review_queue_score_entry(deck_id, card_id, entry)?;
+                scored_answer = true;
                 col.update_rwkv_review_queue_intervening_reviews(deck_id, intervening)?;
                 let scope = col.rwkv_offline_shared_scope(&deck)?.unwrap_or(deck);
                 let interval = col
@@ -1089,8 +1091,16 @@ impl Collection {
                 }
                 Ok(())
             });
+            if !scored_answer {
+                if let Err(err) =
+                    self.patch_answered_card_rwkv_review_queue_score_entry(deck_id, card_id, None)
+                {
+                    tracing::warn!(?err, "RWKV answered card's old score not dropped");
+                }
+            }
             tracing::info!(
                 patched,
+                scored_answer,
                 refresh_due,
                 ms = started.elapsed().as_millis() as u64,
                 "RWKV answer score"
