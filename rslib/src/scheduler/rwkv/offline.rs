@@ -44,6 +44,11 @@ use crate::scheduler::states::FilteredState;
 use crate::scheduler::states::NormalState;
 use crate::storage::RWKV_HISTORY_RESET_AFTER_SQL;
 
+#[path = "offline_checkpoint.rs"]
+mod checkpoint;
+#[cfg(test)]
+#[path = "offline_checkpoint_tests.rs"]
+mod checkpoint_tests;
 #[path = "offline_curve_targets.rs"]
 mod curve_targets;
 #[path = "offline_deck_counts.rs"]
@@ -166,6 +171,8 @@ struct HistoryPlan {
     identity: RwkvHistoricalReviewIdentity,
     collection_mod: TimestampMillis,
     stamp: Option<ReplayStamp>,
+    restore: Option<RwkvHistoricalReviewIdentity>,
+    checkpoint: Option<RwkvHistoricalReviewIdentity>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -373,6 +380,7 @@ impl RwkvOfflineRuntime {
         }
         let mut position = self.identity.as_ref().map_or(0, |id| id.review_count);
         let mut review_ids = plan.review_ids.into_iter();
+        let mut checkpoint = plan.checkpoint;
         let answered: Vec<_> = if plan.reset {
             Vec::new()
         } else {
@@ -404,6 +412,9 @@ impl RwkvOfflineRuntime {
                     }
                 }
                 position += len;
+                if checkpoint.as_ref().is_some_and(|c| c.review_count == position) {
+                    self.save_checkpoint(state_path, checkpoint.take().unwrap());
+                }
                 REPLAY_DONE.fetch_add(len, Ordering::Relaxed);
                 if len == REPLAY_CHUNK_REVIEWS as u64 {
                     release_freed_memory();
@@ -486,17 +497,34 @@ fn history_plan(
     history: RwkvHistoricalReviews,
     collection_mod: TimestampMillis,
     stamp: Option<ReplayStamp>,
+    saved_checkpoint: Option<RwkvHistoricalReviewIdentity>,
 ) -> Result<Option<HistoryPlan>> {
     let expected = history.input.expected_identity.clone();
     let mut reviews: Vec<Vec<ReviewInput>> = Vec::new();
     let mut review_ids = Vec::new();
     let mut total = 0;
-    let fingerprint = history.walk(|review, _, _| {
+    let mut checkpoint = None;
+    let mut saved_checkpoint_matches = false;
+    let fingerprint = history.walk(|review, hash, is_checkpoint| {
         if total % REPLAY_CHUNK_REVIEWS == 0 {
             reviews.push(Vec::with_capacity(REPLAY_CHUNK_REVIEWS));
         }
         total += 1;
         let review = super::history::historical_review(&review);
+        let saved_count = saved_checkpoint.as_ref().map(|c| c.review_count);
+        if is_checkpoint || saved_count == Some(total as u64) {
+            let identity = RwkvHistoricalReviewIdentity {
+                last_review_id: review.review_id,
+                review_count: total as u64,
+                history_hash: rwkv_history_hash_hex(hash),
+            };
+            if saved_checkpoint.as_ref() == Some(&identity) {
+                saved_checkpoint_matches = true;
+            }
+            if is_checkpoint {
+                checkpoint = Some(identity);
+            }
+        }
         review_ids.push(review.review_id);
         reviews.last_mut().unwrap().push(answered_input(&review))
     })?;
@@ -507,6 +535,10 @@ fn history_plan(
         Some(identity) if fingerprint.history_prefix_is_valid => identity.review_count as usize,
         _ => 0,
     };
+    let restore = saved_checkpoint.filter(|_| kept == 0 && saved_checkpoint_matches);
+    if let Some(restore) = &restore {
+        kept = restore.review_count as usize;
+    }
     if kept > total {
         kept = 0;
     }
@@ -515,8 +547,14 @@ fn history_plan(
         first.drain(..kept % REPLAY_CHUNK_REVIEWS);
     }
     review_ids.drain(..kept);
+    let checkpoint = checkpoint.filter(|c| c.review_count as usize > kept);
+    if let Some(checkpoint) = &checkpoint {
+        checkpoint::end_chunk_at(&mut reviews, checkpoint.review_count as usize - kept);
+    }
     Ok(Some(HistoryPlan {
         reset: kept == 0,
+        restore,
+        checkpoint,
         reviews,
         review_ids,
         identity: RwkvHistoricalReviewIdentity {
@@ -1566,6 +1604,8 @@ impl Collection {
                 stamp: runtime
                     .checked_stamp
                     .map(|stamp| stamp.appended(review.review_id)),
+                restore: None,
+                checkpoint: None,
             },
             &self.rwkv_offline_state_path(),
         )?;
@@ -1581,7 +1621,7 @@ impl Collection {
         let mut request = self.rwkv_offline_history_request()?;
         request.expected_identity = absorbed.filter(|id| id.review_count > 0).cloned();
         let history = self.read_rwkv_historical_reviews(request, Default::default())?;
-        history_plan(history, collection_mod, stamp)
+        history_plan(history, collection_mod, stamp, None)
     }
 
     fn rwkv_offline_start_build(
@@ -1597,16 +1637,27 @@ impl Collection {
             return Ok(0);
         }
         let state_path = self.rwkv_offline_state_path();
-        let planned_for = offline_state::header(&model)
-            .and_then(|header| offline_state::read_identity(&state_path, &header))
-            .ok()
+        let header = offline_state::header(&model).ok();
+        let planned_for = header
+            .as_ref()
+            .and_then(|header| offline_state::read_identity(&state_path, header).ok())
             .and_then(|bytes| RwkvHistoricalReviewIdentity::decode(bytes.as_slice()).ok())
+            .filter(|_| calibrate.is_none());
+        let saved_checkpoint = header
+            .as_ref()
+            .and_then(|header| checkpoint::read_checkpoint_identity(&state_path, header))
             .filter(|_| calibrate.is_none());
         let collection_mod = self.storage.get_collection_timestamps()?.collection_change;
         let read_started = Instant::now();
         let mut request = self.rwkv_offline_history_request()?;
         request.expected_identity = planned_for.clone().filter(|id| id.review_count > 0);
-        let history = self.read_rwkv_historical_reviews(request, Default::default())?;
+        let history = self.read_rwkv_historical_reviews(
+            request,
+            RwkvHistoricalReplayOptions {
+                recovery_checkpoint_max_age_millis: Some(checkpoint::CHECKPOINT_MAX_AGE_MILLIS),
+                ..Default::default()
+            },
+        )?;
         let (revlog_rows, last_review_id) = history.revlog_scan;
         let stamp = self.rwkv_offline_replay_stamp_with(revlog_rows, last_review_id)?;
         tracing::info!(
@@ -1618,7 +1669,7 @@ impl Collection {
             .saturating_sub(planned_for.as_ref().map_or(0, |id| id.review_count));
         let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
             let started = Instant::now();
-            let plan = history_plan(history, collection_mod, stamp)?;
+            let plan = history_plan(history, collection_mod, stamp, saved_checkpoint)?;
             let mut runtime = if let Some(all) = calibrate {
                 let mut runtime = RwkvOfflineRuntime::load(model)?;
                 runtime.calibration = Some(Calibration {
@@ -1629,7 +1680,18 @@ impl Collection {
             } else {
                 RwkvOfflineRuntime::load_with_saved_state(model, &state_path)?
             };
-            if runtime.identity == planned_for {
+            let restored = match plan.as_ref().and_then(|plan| plan.restore.as_ref()) {
+                Some(restore) => match runtime.restore_checkpoint(&state_path, restore) {
+                    Ok(()) => true,
+                    Err(err) => {
+                        tracing::warn!(?err, "RWKV checkpoint not used");
+                        let _ = std::fs::remove_file(checkpoint::checkpoint_path(&state_path));
+                        invalid_input!("RWKV checkpoint not usable");
+                    }
+                },
+                None => false,
+            };
+            if restored || runtime.identity == planned_for {
                 match plan {
                     Some(plan) => {
                         runtime.apply_history_plan(plan, &state_path)?;
@@ -1642,6 +1704,7 @@ impl Collection {
             }
             tracing::info!(
                 replaying,
+                restored,
                 ms = started.elapsed().as_millis() as u64,
                 "RWKV offline runtime built"
             );
