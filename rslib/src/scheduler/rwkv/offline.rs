@@ -1067,9 +1067,17 @@ impl Collection {
             );
             col.set_rwkv_review_queue_score_entries(deck_id, entries)
         });
-        if !scored {
+        if !scored && !self.rwkv_offline_build_running() {
             let _ = self.set_rwkv_review_queue_score_entries(deck_id, HashMap::new());
         }
+    }
+
+    fn rwkv_offline_build_running(&self) -> bool {
+        BUILDING
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(path, ..)| *path == self.col_path)
     }
 
     pub(crate) fn rwkv_offline_after_answer(

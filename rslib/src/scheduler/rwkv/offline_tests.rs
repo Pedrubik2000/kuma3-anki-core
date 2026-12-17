@@ -322,3 +322,35 @@ fn replay_stamp_changes_only_with_what_the_replay_reads() -> Result<()> {
     assert_eq!(col.rwkv_offline_replay_stamp()?, None);
     Ok(())
 }
+
+#[test]
+fn undo_keeps_instant_queue_scores_while_history_rebuilds() -> Result<()> {
+    let (mut col, _dir) = open_fs_test_collection("rwkv-undo-keeps-scores");
+    col.update_default_deck_config(|config| {
+        config.rwkv_review_enabled = true;
+        config.rwkv_review_instant_order_enabled = true;
+    });
+    let first = CardAdder::new().add(&mut col)[0].id;
+    let second = CardAdder::new().add(&mut col)[0].id;
+    col.set_due_date(&[first, second], "0", None)?;
+    answer_next(&mut col)?;
+    let mut runtime = RwkvOfflineRuntime::load(test_model())?;
+    col.rwkv_offline_sync_history(&mut runtime)?;
+    assert_eq!(runtime.identity.as_ref().unwrap().review_count, 1);
+    col.state.rwkv_offline = Some(Box::new(runtime));
+    col.set_rwkv_review_queue_scores(DeckId(1), [(first, 0.5), (second, 0.5)].into())?;
+
+    col.undo()?;
+    col.clear_study_queues();
+    col.rwkv_offline_before_queue_build(DeckId(1));
+    let days_elapsed = col.timing_today()?.days_elapsed;
+    let scores = col.rwkv_review_queue_scores(DeckId(1), days_elapsed);
+
+    let started = Instant::now();
+    while col.rwkv_offline_build_running() && started.elapsed().as_secs() < 120 {
+        let _ = col.rwkv_offline_take_built();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(scores.map(|scores| scores.len()), Some(2));
+    Ok(())
+}
