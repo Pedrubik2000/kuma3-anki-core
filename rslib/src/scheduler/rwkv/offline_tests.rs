@@ -326,14 +326,15 @@ fn replay_stamp_changes_only_with_what_the_replay_reads() -> Result<()> {
 #[test]
 fn undo_keeps_instant_queue_scores_while_history_rebuilds() -> Result<()> {
     let (mut col, _dir) = open_fs_test_collection("rwkv-undo-keeps-scores");
-    col.update_default_deck_config(|config| {
-        config.rwkv_review_enabled = true;
-        config.rwkv_review_instant_order_enabled = true;
-    });
     let first = CardAdder::new().add(&mut col)[0].id;
     let second = CardAdder::new().add(&mut col)[0].id;
     col.set_due_date(&[first, second], "0", None)?;
     answer_next(&mut col)?;
+    let mut config = col.storage.get_deck_config(DeckConfigId(1))?.unwrap();
+    config.inner.rwkv_review_enabled = true;
+    config.inner.rwkv_review_instant_order_enabled = true;
+    col.storage.update_deck_conf(&config)?;
+    col.clear_study_queues();
     let mut runtime = RwkvOfflineRuntime::load(test_model())?;
     col.rwkv_offline_sync_history(&mut runtime)?;
     assert_eq!(runtime.identity.as_ref().unwrap().review_count, 1);
